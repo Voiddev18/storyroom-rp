@@ -14,22 +14,21 @@
   <div class="lock-backdrop" id="bootScreen"></div>
   <div class="app-shell hidden" id="appShell">
     <header class="topbar">
-      <div class="brand-wrap">
-        <div class="brand-mark">133</div>
-        <div class="brand-text-wrap">
-          <div class="brand-title">web133</div>
-          <div class="world-meta" id="storyMetaLine">Loading...</div>
+      <div class="topbar-left">
+        <button class="btn secondary mobile-only compact-top-btn" id="mobileCastBtn" type="button" title="View protagonist, scene &amp; cast">Cast</button>
+        <div class="story-title-wrap">
+          <div class="story-title-line" id="storyTitleLine">Loading...</div>
+          <div class="world-meta" id="storyMetaLine">Turn 1</div>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button class="btn secondary mobile-only" id="mobileCastBtn" type="button" title="View protagonist, scene &amp; cast">Cast</button>
         <button class="pill-btn engine-pill" id="engineStatusBtn" title="Model &amp; provider settings" type="button">
           <span class="dot" id="engineDot"></span>
           <span id="engineStatusText">Connecting...</span>
         </button>
 
-        <button class="btn secondary" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
+        <button class="btn secondary compact-top-btn" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
 
         <div class="menu-wrap">
           <button class="btn secondary hamburger-btn" id="menuToggleBtn" type="button" aria-label="Menu" aria-expanded="false">
@@ -38,6 +37,16 @@
             </span>
           </button>
           <div class="menu-dropdown hidden" id="menuDropdown">
+            <div class="menu-font-row" id="menuFontRow">
+              <span class="menu-font-label">Text</span>
+              <div class="font-size-pills" role="group" aria-label="Story text size">
+                <button type="button" class="font-btn" data-font-size="sm">S</button>
+                <button type="button" class="font-btn" data-font-size="md">M</button>
+                <button type="button" class="font-btn" data-font-size="lg">L</button>
+                <button type="button" class="font-btn" data-font-size="xl">XL</button>
+              </div>
+            </div>
+            <div class="menu-sep"></div>
             <button class="menu-item mobile-only" id="menuCastBtn" type="button">People &amp; Scene</button>
             <button class="menu-item" id="menuPromptBtn" type="button">Copyable Prompt</button>
             <button class="menu-item" id="menuBrainstormBtn" type="button">Brainstorm &amp; New Story</button>
@@ -46,6 +55,7 @@
             <button class="menu-item" id="menuSavesBtn" type="button">Saved Roleplays</button>
             <button class="menu-item" id="menuPresetsBtn" type="button">Stories &amp; Presets</button>
             <button class="menu-item" id="menuSettingsBtn" type="button">Model Settings</button>
+            <button class="menu-item" id="menuDevBtn" type="button">Dev Inspector</button>
             <button class="menu-item" id="menuExportBtn" type="button">Export Markdown</button>
           </div>
         </div>
@@ -123,9 +133,11 @@
 
         <form class="composer" id="composerForm">
           <div class="composer-tools">
-            <button class="mini-btn" id="toggleImagineBtn" type="button">+ Image</button>
-            <button class="mini-btn" id="insertOocBtn" type="button">(OOC)</button>
-            <button class="mini-btn" id="undoBtn" type="button">Undo</button>
+            <div class="composer-btn-group">
+              <button class="mini-btn" id="toggleImagineBtn" type="button">+ Img</button>
+              <button class="mini-btn" id="insertOocBtn" type="button">OOC</button>
+              <button class="mini-btn" id="undoBtn" type="button">Undo</button>
+            </div>
             <div class="length-toggle" title="AI response length">
               <button type="button" class="len-btn" data-len="crisp">Crisp</button>
               <button type="button" class="len-btn active" data-len="standard">Standard</button>
@@ -138,7 +150,7 @@
             <textarea
               id="playerInput"
               rows="2"
-              placeholder="Act or speak in 1st-person ('I step up to the counter...'), click A / B, or press Next to continue..."
+              placeholder="Act or speak ('I step inside...'), tap A / B, or Next..."
             ></textarea>
             <button class="btn primary send-btn is-next" id="sendTurnBtn" type="submit">Next</button>
           </div>
@@ -327,9 +339,58 @@
         <option value="ultra">Ultra — FLUX.2 Klein 9B (~7 images/day free)</option>
       </select>
 
+      <label class="field-label" for="fontSizeSelect">Story Text Size</label>
+      <select id="fontSizeSelect">
+        <option value="sm">Small (Compact)</option>
+        <option value="md">Medium (Default)</option>
+        <option value="lg">Large (Easy Reading)</option>
+        <option value="xl">Extra Large</option>
+      </select>
+
       <div class="modal-actions" style="justify-content:space-between;">
         <button class="btn secondary hidden" id="copyPhoneLinkBtn" type="button" title="Copies a private GitHub Pages link pre-filled with your Groq key">Copy Phone Setup Link</button>
         <button class="btn primary" id="saveSettingsBtn" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEV INSPECTOR MODAL -->
+  <div class="modal-backdrop hidden" id="devModal">
+    <div class="modal-card wide-modal dev-modal-card">
+      <div class="modal-head">
+        <h2>Dev Inspector</h2>
+        <div class="dev-head-actions">
+          <button class="btn secondary compact-btn" id="devRefreshBtn" type="button">Refresh</button>
+          <button class="icon-close" data-close="devModal" type="button">&times;</button>
+        </div>
+      </div>
+
+      <div class="dev-tabs" id="devTabBar">
+        <button type="button" class="dev-tab-btn active" data-dev-tab="overview">Overview</button>
+        <button type="button" class="dev-tab-btn" data-dev-tab="memory">Memory</button>
+        <button type="button" class="dev-tab-btn" data-dev-tab="prompt">Prompt</button>
+        <button type="button" class="dev-tab-btn" data-dev-tab="raw">Logs &amp; JSON</button>
+      </div>
+
+      <div class="dev-pane active" id="devPaneOverview"></div>
+      <div class="dev-pane" id="devPaneMemory"></div>
+      <div class="dev-pane" id="devPanePrompt">
+        <div class="dev-toolbar">
+          <span class="muted-small" id="devPromptStats">0 chars</span>
+          <button class="btn secondary compact-btn" id="devCopyPromptBtn" type="button">Copy System Prompt</button>
+        </div>
+        <pre class="dev-pre" id="devSystemPromptPre"></pre>
+        <div class="dev-section-title">Recent History Sent to Model</div>
+        <pre class="dev-pre dev-pre-short" id="devHistoryPre"></pre>
+      </div>
+      <div class="dev-pane" id="devPaneRaw">
+        <div class="dev-toolbar">
+          <span class="muted-small" id="devLogCountLabel">Recent API Calls</span>
+          <button class="btn secondary compact-btn" id="devCopyStateBtn" type="button">Copy State JSON</button>
+        </div>
+        <div class="dev-logs-list" id="devApiLogsList"></div>
+        <div class="dev-section-title">Live Story State JSON</div>
+        <pre class="dev-pre" id="devRawStatePre"></pre>
       </div>
     </div>
   </div>

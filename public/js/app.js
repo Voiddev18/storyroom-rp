@@ -1,4 +1,5 @@
 import { PRESET_SCENARIOS } from './scenarios.js';
+import { buildTurnSystemPrompt } from './prompts.js';
 import {
   buildDirectPollinationsUrl,
   listBrowserSaves,
@@ -44,8 +45,30 @@ function loadSettings() {
     githubToken: '',
     gistId: '',
     passcode: '',
-    lengthMode: 'standard'
+    lengthMode: 'standard',
+    fontSize: 'md'
   };
+}
+
+const FONT_SIZE_PRESETS = {
+  sm: { story: '13px', dialogue: '13px', choice: '12px' },
+  md: { story: '14.5px', dialogue: '14.5px', choice: '12.5px' },
+  lg: { story: '16.5px', dialogue: '16.5px', choice: '13.5px' },
+  xl: { story: '18.5px', dialogue: '18.5px', choice: '14.5px' }
+};
+
+function applyFontSize(sizeKey) {
+  const key = FONT_SIZE_PRESETS[sizeKey] ? sizeKey : 'md';
+  const preset = FONT_SIZE_PRESETS[key];
+  const root = document.documentElement;
+  root.style.setProperty('--story-font-size', preset.story);
+  root.style.setProperty('--dialogue-font-size', preset.dialogue);
+  root.style.setProperty('--choice-font-size', preset.choice);
+  document.querySelectorAll('.font-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.fontSize === key);
+  });
+  const sel = $('fontSizeSelect');
+  if (sel) sel.value = key;
 }
 
 let settings = loadSettings();
@@ -63,6 +86,18 @@ let cachedSaves = [];
 let numpadCode = '';
 let autosaveTimer = null;
 let lastAutosaveLabel = '';
+let lastCloudSyncAt = 0;
+let runtimeName = 'unknown';
+let activeDevTab = 'overview';
+const devApiLogs = [];
+
+function pushDevLog(entry) {
+  devApiLogs.unshift({
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    ...entry
+  });
+  if (devApiLogs.length > 30) devApiLogs.length = 30;
+}
 
 function importHashCredentials() {
   const hash = String(window.location.hash || '').replace(/^#/, '');
@@ -87,10 +122,33 @@ function importHashCredentials() {
   }
 }
 
-function apiFetch(url, options = {}) {
+async function apiFetch(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (settings.passcode) headers['x-app-passcode'] = settings.passcode;
-  return fetch(url, { ...options, headers });
+  const started = Date.now();
+  const method = (options.method || 'GET').toUpperCase();
+  const shortPath = String(url || '').split('?')[0];
+  try {
+    const res = await fetch(url, { ...options, headers });
+    pushDevLog({
+      method,
+      path: shortPath,
+      status: res.status,
+      ms: Date.now() - started,
+      ok: res.ok
+    });
+    return res;
+  } catch (err) {
+    pushDevLog({
+      method,
+      path: shortPath,
+      status: 'ERR',
+      ms: Date.now() - started,
+      ok: false,
+      detail: err.message
+    });
+    throw err;
+  }
 }
 
 const $ = (id) => document.getElementById(id);
@@ -147,19 +205,23 @@ function updateEngineBadge() {
   } else if (settings.provider === 'abacus') {
     if (settings.abacusApiKey || hasEnvAbacusKey) {
       dot.classList.add('ok');
-      const shortName = (settings.abacusModel || 'zai-org/GLM-5.3').split('/').pop();
-      txt.textContent = `ABACUS: ${shortName}`;
+      const fullModel = settings.abacusModel || 'zai-org/GLM-5.3';
+      const shortName = fullModel.split('/').pop();
+      txt.textContent = `A · ${shortName}`;
+      $('engineStatusBtn').title = `Abacus AI: ${fullModel}`;
     } else {
       dot.classList.add('warn');
-      txt.textContent = 'Abacus (Add Key)';
+      txt.textContent = 'Abacus Key';
     }
   } else if (settings.apiKey || hasEnvGroqKey) {
     dot.classList.add('ok');
-    const shortName = (settings.groqModel || settings.model || 'openai/gpt-oss-120b').split('/').pop();
-    txt.textContent = `GROQ: ${shortName}`;
+    const fullModel = settings.groqModel || settings.model || 'openai/gpt-oss-120b';
+    const shortName = fullModel.split('/').pop();
+    txt.textContent = `G · ${shortName}`;
+    $('engineStatusBtn').title = `Groq Cloud: ${fullModel}`;
   } else {
     dot.classList.add('warn');
-    txt.textContent = 'Groq (Add Key)';
+    txt.textContent = 'Groq Key';
   }
 }
 
@@ -211,7 +273,9 @@ function scheduleAutosave() {
           cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== 'live_current')];
         }
         lastAutosaveLabel = 'Synced';
-        $('storyMetaLine').textContent = `${state.title} · Turn ${state.turn} · ${lastAutosaveLabel}`;
+        lastCloudSyncAt = Date.now();
+        $('storyTitleLine').textContent = state.title || 'Untitled Story';
+        $('storyMetaLine').textContent = `Turn ${state.turn} · ${lastAutosaveLabel}`;
       }
     } catch {
       // silent background autosave retry next turn
@@ -258,6 +322,7 @@ async function syncFromCloudLive(showNotify = false) {
 
     state = cloudState;
     lastAutosaveLabel = 'Synced';
+    lastCloudSyncAt = Date.now();
     renderAll(false);
     if (showNotify) showToast(`Synced: ${state.title}`);
     return true;
@@ -284,7 +349,8 @@ function renderLeftPanel() {
   const pro = state.protagonist;
   const sc = state.scene;
   const autoTag = lastAutosaveLabel ? ` · ${lastAutosaveLabel}` : '';
-  $('storyMetaLine').textContent = `${state.title} · Turn ${state.turn}${autoTag}`;
+  $('storyTitleLine').textContent = state.title || 'Untitled Story';
+  $('storyMetaLine').textContent = `Turn ${state.turn}${autoTag}`;
   $('proNameHeader').textContent = pro.name;
   $('proAgeTag').textContent = `Age ${pro.age}`;
   $('proLookText').textContent = pro.look;
@@ -434,7 +500,7 @@ function renderFeed() {
       const visBtn = document.createElement('button');
       visBtn.type = 'button';
       visBtn.className = 'mini-btn';
-      visBtn.textContent = 'Generate Scene Image';
+      visBtn.textContent = 'Generate Image';
       visBtn.addEventListener('click', () => {
         generateAiPromptThenImage(msg.id, index);
       });
@@ -913,6 +979,7 @@ function syncSettingsModal() {
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
   $('lmModelInput').value = settings.lmModel || 'local-model';
   $('imageQualitySelect').value = settings.imageQuality || 'hd';
+  $('fontSizeSelect').value = settings.fontSize || 'md';
   const isLocalhost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   $('copyPhoneLinkBtn').classList.toggle('hidden', !(isLocalhost && (hasEnvGroqKey || settings.apiKey)));
   toggleProviderFields();
@@ -956,6 +1023,182 @@ function toggleCastDrawer() {
 function closeMenuDropdown() {
   $('menuDropdown').classList.add('hidden');
   $('menuToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildSerializedHistory() {
+  return state.messages
+    .slice(-11)
+    .filter((m) => !m.isImageOnly && !m.isError && !String(m.id || '').startsWith('err_'))
+    .slice(-10)
+    .map((m) => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      content:
+        m.role === 'user'
+          ? m.text
+          : JSON.stringify({
+              narrative: m.text,
+              dialogue: m.dialogue || [],
+              options: m.options || state.options
+            })
+    }));
+}
+
+function setDevTab(tabName) {
+  activeDevTab = tabName || 'overview';
+  document.querySelectorAll('.dev-tab-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.devTab === activeDevTab);
+  });
+  const map = {
+    overview: 'devPaneOverview',
+    memory: 'devPaneMemory',
+    prompt: 'devPanePrompt',
+    raw: 'devPaneRaw'
+  };
+  Object.entries(map).forEach(([key, id]) => {
+    $(id).classList.toggle('active', key === activeDevTab);
+  });
+}
+
+function renderDevInspector() {
+  const cfg = getActiveLlmConfig();
+  const totalCredits = (state.messages || []).reduce((sum, m) => {
+    const c1 = typeof m.usage?.credits_used === 'number' ? m.usage.credits_used : 0;
+    const c2 = typeof m.imagePromptUsage?.credits_used === 'number' ? m.imagePromptUsage.credits_used : 0;
+    return sum + c1 + c2;
+  }, 0);
+  const lastUsageMsg = [...(state.messages || [])].reverse().find((m) => m.usage || m.imagePromptUsage);
+  const lastUsage = lastUsageMsg?.usage || lastUsageMsg?.imagePromptUsage || null;
+
+  const keySource =
+    cfg.provider === 'abacus'
+      ? settings.abacusApiKey
+        ? 'Custom key'
+        : hasEnvAbacusKey
+          ? 'Server secret'
+          : 'Missing'
+      : cfg.provider === 'groq'
+        ? settings.apiKey
+          ? 'Custom key'
+          : hasEnvGroqKey
+            ? 'Server secret'
+            : 'Missing'
+        : cfg.provider;
+
+  const syncLabel = lastCloudSyncAt ? new Date(lastCloudSyncAt).toLocaleTimeString() : 'Not yet';
+
+  $('devPaneOverview').innerHTML = `
+    <div class="dev-kv-grid">
+      <div class="dev-kv"><div class="dev-kv-label">Provider</div><div class="dev-kv-val">${escapeHtml(cfg.provider)} (${escapeHtml(keySource)})</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Active Model</div><div class="dev-kv-val">${escapeHtml(cfg.model || 'offline')}</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Runtime / Cloud KV</div><div class="dev-kv-val">${escapeHtml(runtimeName)} · ${hasCloudSaves ? 'KV On' : 'Local Only'}</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Live Sync</div><div class="dev-kv-val">${escapeHtml(lastAutosaveLabel || 'Idle')} (${escapeHtml(syncLabel)})</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Story Turn / Beats</div><div class="dev-kv-val">Turn ${state.turn || 1} · Day ${state.scene?.day || 1} · ${(state.messages || []).length} msgs</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Response / Image</div><div class="dev-kv-val">${escapeHtml(settings.lengthMode || 'standard')} · ${escapeHtml((settings.imageQuality || 'hd').toUpperCase())}</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Session Abacus Cr</div><div class="dev-kv-val">${totalCredits > 0 ? totalCredits.toFixed(2) + ' cr' : 'N/A'}</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Last Turn Usage</div><div class="dev-kv-val">${lastUsage ? `${lastUsage.prompt_tokens ?? '?'} in / ${lastUsage.completion_tokens ?? '?'} out${typeof lastUsage.credits_used === 'number' ? ` · ${lastUsage.credits_used.toFixed(2)} cr` : ''}` : 'No API turn yet'}</div></div>
+    </div>
+    <div class="dev-toolbar">
+      <button type="button" class="btn secondary compact-btn" id="devPullSyncBtn">Pull Cloud Live</button>
+      <button type="button" class="btn secondary compact-btn" id="devPushSyncBtn">Force Push Live</button>
+    </div>
+  `;
+
+  $('devPullSyncBtn').addEventListener('click', async () => {
+    const ok = await syncFromCloudLive(true);
+    if (!ok) showToast('Already up to date with cloud');
+    renderDevInspector();
+  });
+  $('devPushSyncBtn').addEventListener('click', async () => {
+    if (!hasCloudSaves) {
+      showToast('Cloud KV not active');
+      return;
+    }
+    const res = await apiFetch('/api/saves', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'live_current', name: `[Live] ${state.title}`, state })
+    });
+    if (res.ok) {
+      lastAutosaveLabel = 'Synced';
+      lastCloudSyncAt = Date.now();
+      renderLeftPanel();
+      showToast('Pushed live state to cloud');
+      renderDevInspector();
+    } else {
+      showToast('Cloud push failed');
+    }
+  });
+
+  const threadsHtml = (state.threads || []).length
+    ? state.threads
+        .map(
+          (t) =>
+            `<div class="dev-card"><strong>${escapeHtml(t.title)}</strong> <span class="muted-small">[${escapeHtml(t.id)} · ${escapeHtml(t.status || 'active')}]</span></div>`
+        )
+        .join('')
+    : '<div class="muted-small">No active threads recorded.</div>';
+
+  const factsHtml = (state.recentFacts || []).length
+    ? state.recentFacts.map((f, i) => `<div class="dev-card">#${i + 1}: ${escapeHtml(f)}</div>`).join('')
+    : '<div class="muted-small">No facts stored yet.</div>';
+
+  const castHtml = (state.cast || [])
+    .map((c) => {
+      const mems = (c.memories || []).length
+        ? `<div class="muted-small" style="margin-top:4px;">Memories: ${c.memories.map(escapeHtml).join(' | ')}</div>`
+        : '';
+      return `<div class="dev-card">
+        <strong>${escapeHtml(c.name)}</strong> <span class="muted-small">(${escapeHtml(c.id)} · ${c.present === false ? 'Off-screen' : 'Present'} · Warmth ${c.warmth} / Tension ${c.tension})</span>
+        <div class="muted-small" style="margin-top:2px;">Impression: ${escapeHtml(c.impression || '—')}</div>
+        ${mems}
+      </div>`;
+    })
+    .join('');
+
+  $('devPaneMemory').innerHTML = `
+    <div class="dev-section-title">Scene Context</div>
+    <div class="dev-card">${escapeHtml(state.scene?.location)} · ${escapeHtml(state.scene?.timeOfDay)} (Day ${state.scene?.day || 1}) · Vibe: ${escapeHtml(state.scene?.atmosphere)}</div>
+    <div class="dev-section-title">Tracked Threads (${(state.threads || []).length})</div>
+    <div class="dev-block-list">${threadsHtml}</div>
+    <div class="dev-section-title">Recent Facts Buffer (${(state.recentFacts || []).length}/10)</div>
+    <div class="dev-block-list">${factsHtml}</div>
+    <div class="dev-section-title">Cast Memory &amp; Meters (${(state.cast || []).length})</div>
+    <div class="dev-block-list">${castHtml}</div>
+  `;
+
+  const draftInput = $('playerInput')?.value?.trim() || '...';
+  const sysPrompt = buildTurnSystemPrompt(state, draftInput, settings.lengthMode || 'standard');
+  const approxTokens = Math.ceil(sysPrompt.length / 4);
+  $('devPromptStats').textContent = `${sysPrompt.length.toLocaleString()} chars (~${approxTokens.toLocaleString()} tokens) · lengthMode=${settings.lengthMode || 'standard'}`;
+  $('devSystemPromptPre').textContent = sysPrompt;
+  $('devHistoryPre').textContent = JSON.stringify(buildSerializedHistory(), null, 2);
+
+  $('devLogCountLabel').textContent = `Recent API Calls (${devApiLogs.length})`;
+  $('devApiLogsList').innerHTML = devApiLogs.length
+    ? devApiLogs
+        .map(
+          (l) =>
+            `<div class="dev-log-row${l.ok ? '' : ' err'}"><span>${escapeHtml(l.time)} ${escapeHtml(l.method)} ${escapeHtml(l.path)}</span><span>${escapeHtml(l.status)} · ${l.ms}ms</span></div>`
+        )
+        .join('')
+    : '<div class="muted-small">No API requests logged in this tab yet.</div>';
+
+  const sanitizedState = structuredClone(state);
+  if (Array.isArray(sanitizedState.messages)) {
+    sanitizedState.messages = sanitizedState.messages.map((m) => ({
+      ...m,
+      imageUrl: m.imageUrl && String(m.imageUrl).startsWith('data:') ? `[data-url ${m.imageUrl.length} chars]` : m.imageUrl
+    }));
+  }
+  sanitizedState.undoSnapshot = sanitizedState.undoSnapshot ? '[snapshot present]' : null;
+  $('devRawStatePre').textContent = JSON.stringify(sanitizedState, null, 2);
 }
 
 async function openSavesModal() {
@@ -1190,6 +1433,17 @@ function bindEvents() {
     }
   });
 
+  // Font size pills inside hamburger dropdown
+  document.querySelectorAll('.font-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settings.fontSize = btn.dataset.fontSize || 'md';
+      saveSettings();
+      applyFontSize(settings.fontSize);
+      showToast(`Text size: ${btn.textContent}`);
+    });
+  });
+
   // Prose length toggle
   document.querySelectorAll('.len-btn').forEach((btn) => {
     if (btn.dataset.len === (settings.lengthMode || 'standard')) btn.classList.add('active');
@@ -1273,6 +1527,32 @@ function bindEvents() {
     closeMenuDropdown();
     syncSettingsModal();
     openModal('settingsModal');
+  });
+
+  $('menuDevBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    renderDevInspector();
+    setDevTab(activeDevTab);
+    openModal('devModal');
+  });
+
+  $('devRefreshBtn').addEventListener('click', () => {
+    renderDevInspector();
+    showToast('Inspector refreshed');
+  });
+
+  document.querySelectorAll('.dev-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setDevTab(btn.dataset.devTab));
+  });
+
+  $('devCopyPromptBtn').addEventListener('click', async () => {
+    await copyText($('devSystemPromptPre').textContent || '');
+    showToast('System prompt copied');
+  });
+
+  $('devCopyStateBtn').addEventListener('click', async () => {
+    await copyText($('devRawStatePre').textContent || '');
+    showToast('State JSON copied');
   });
 
   $('menuExportBtn').addEventListener('click', () => {
@@ -1419,6 +1699,8 @@ function bindEvents() {
     settings.provider = provider;
     settings.manualProvider = true;
     settings.imageQuality = $('imageQualitySelect').value || 'hd';
+    settings.fontSize = $('fontSizeSelect').value || 'md';
+    applyFontSize(settings.fontSize);
     if (provider === 'abacus') {
       settings.abacusModel = $('abacusModelSelect').value;
       settings.abacusApiKey = $('abacusApiKeyInput').value.trim();
@@ -1448,6 +1730,7 @@ async function initHealth() {
     if (res.ok) {
       const data = await res.json();
       hasBackend = Boolean(data.ok);
+      runtimeName = data.runtime || 'node';
       hasEnvGroqKey = Boolean(data.hasEnvGroqKey);
       hasEnvAbacusKey = Boolean(data.hasEnvAbacusKey);
       hasCloudSaves = data.runtime === 'cloudflare' ? Boolean(data.hasCloudSaves) : true;
@@ -1532,6 +1815,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 importHashCredentials();
+applyFontSize(settings.fontSize || 'md');
 bindEvents();
 renderAll(false);
 initHealth();
