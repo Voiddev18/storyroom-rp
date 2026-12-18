@@ -50,6 +50,7 @@ let state = loadSavedState() || createNewStoryState(PRESET_SCENARIOS[0].id);
 let busy = false;
 let hasEnvGroqKey = false;
 let hasBackend = false;
+let hasCloudSaves = false;
 let latestIdeas = [];
 
 function importHashCredentials() {
@@ -730,7 +731,7 @@ async function openSavesModal() {
 }
 
 async function getAllSavesMap() {
-  if (!hasBackend) return readBrowserSaveMap();
+  if (!hasCloudSaves) return readBrowserSaveMap();
   const listRes = await apiFetch('/api/saves');
   const listData = await listRes.json();
   const map = {};
@@ -749,7 +750,7 @@ async function refreshSavesList() {
   listEl.innerHTML = '<div class="muted-small">Loading saves...</div>';
   try {
     let saves = [];
-    if (hasBackend) {
+    if (hasCloudSaves) {
       const res = await apiFetch('/api/saves');
       const data = await res.json();
       saves = Array.isArray(data.saves) ? data.saves : [];
@@ -779,7 +780,7 @@ async function refreshSavesList() {
       row.querySelector('.save-row-meta').textContent = `${s.protagonist || 'Protagonist'} · Turn ${s.turn || 1} · ${when}`;
       row.querySelector('.load-save-btn').addEventListener('click', async () => {
         let doc = null;
-        if (hasBackend) {
+        if (hasCloudSaves) {
           const loadRes = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
           doc = await loadRes.json();
         } else {
@@ -793,7 +794,7 @@ async function refreshSavesList() {
         }
       });
       row.querySelector('.del-save-btn').addEventListener('click', async () => {
-        if (hasBackend) {
+        if (hasCloudSaves) {
           await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
         } else {
           const map = readBrowserSaveMap();
@@ -816,7 +817,7 @@ async function saveCurrentRoleplay() {
   const btn = $('saveSlotSubmitBtn');
   btn.disabled = true;
   try {
-    if (hasBackend) {
+    if (hasCloudSaves) {
       const res = await apiFetch('/api/saves', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1045,7 +1046,7 @@ function bindEvents() {
         saveSettings();
       }
       const entries = Object.values(savesMap || {});
-      if (hasBackend) {
+      if (hasCloudSaves) {
         for (const doc of entries) {
           await apiFetch('/api/saves', {
             method: 'POST',
@@ -1164,6 +1165,7 @@ async function initHealth() {
       const data = await res.json();
       hasBackend = Boolean(data.ok);
       hasEnvGroqKey = Boolean(data.hasEnvGroqKey);
+      hasCloudSaves = data.runtime === 'cloudflare-workers' ? Boolean(data.hasCloudSaves) : true;
       if (data.requiresPasscode && !data.passcodeValid) {
         unlocked = false;
         openModal('passcodeModal');
