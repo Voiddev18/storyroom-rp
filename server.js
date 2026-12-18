@@ -359,7 +359,7 @@ async function handleApi(req, res, requestUrl) {
           { role: 'user', content: buildSceneImagePrompt(gameState, recentMessages, customHint) }
         ]
       });
-      return sendJson(res, 200, { imagePrompt: result.parsed?.imagePrompt || '' });
+      return sendJson(res, 200, { imagePrompt: result.parsed?.imagePrompt || '', usage: result.usage || null });
     } catch (err) {
       const code = err.statusCode || (err.name === 'AbortError' ? 504 : 500);
       return sendJson(res, code, { error: err.message || 'Image prompt failed' });

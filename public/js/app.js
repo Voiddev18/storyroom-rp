@@ -165,37 +165,113 @@ function updateEngineBadge() {
   }
 }
 
+async function createBackupSnapshot(targetState, label = null) {
+  if (!targetState?.protagonist) return null;
+  const backupName = label || `[Backup] ${targetState.title} (Turn ${targetState.turn || 1})`;
+  const backupId = `backup_${Date.now().toString(36)}`;
+  const copy = structuredClone(targetState);
+  copy.undoSnapshot = null;
+
+  if (hasCloudSaves) {
+    const res = await apiFetch('/api/saves', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: backupId, name: backupName, state: copy })
+    });
+    if (res.ok) {
+      const d = await res.json().catch(() => ({}));
+      if (d?.save) cachedSaves = [d.save, ...cachedSaves];
+      return d?.save || null;
+    }
+    return null;
+  }
+
+  const map = readBrowserSaveMap();
+  const doc = { id: backupId, name: backupName, updatedAt: Date.now(), state: copy };
+  map[backupId] = doc;
+  writeBrowserSaveMap(map);
+  return { id: backupId, name: backupName, protagonist: copy.protagonist?.name, turn: copy.turn, updatedAt: doc.updatedAt };
+}
+
 function scheduleAutosave() {
   if (!hasCloudSaves || !appUnlocked || !state?.protagonist) return;
   clearTimeout(autosaveTimer);
   autosaveTimer = setTimeout(async () => {
     try {
-      const saveId = state.saveId || `autosave_${(state.scenarioId || 'story').replace(/[^a-z0-9_-]/gi, '_')}`;
-      state.saveId = saveId;
       const res = await apiFetch('/api/saves', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: saveId,
-          name: `[Auto] ${state.title}`,
+          id: 'live_current',
+          name: `[Live] ${state.title}`,
           state
         })
       });
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data?.save) {
-          cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== data.save.id)];
+          cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== 'live_current')];
         }
-        lastAutosaveLabel = 'Autosaved';
+        lastAutosaveLabel = 'Synced';
         $('storyMetaLine').textContent = `${state.title} · Turn ${state.turn} · ${lastAutosaveLabel}`;
       }
     } catch {
       // silent background autosave retry next turn
     }
-  }, 600);
+  }, 350);
+}
+
+async function syncFromCloudLive(showNotify = false) {
+  if (!hasCloudSaves || !appUnlocked || busy) return false;
+  try {
+    let doc = null;
+    const res = await apiFetch('/api/saves/live_current');
+    if (res.ok) {
+      doc = await res.json().catch(() => null);
+    } else if (res.status === 404 && !hadLocalDraftOnBoot) {
+      // Backward compatibility if only an older save existed
+      const sRes = await apiFetch('/api/saves');
+      const sData = await sRes.json().catch(() => ({}));
+      const latest = (sData.saves || [])[0];
+      if (latest?.id) {
+        const docRes = await apiFetch(`/api/saves/${encodeURIComponent(latest.id)}`);
+        if (docRes.ok) doc = await docRes.json().catch(() => null);
+      }
+    }
+
+    const cloudState = doc?.state;
+    if (!cloudState?.protagonist) return false;
+
+    const cloudTs = Number(cloudState.updatedAt || doc.updatedAt || 0);
+    const localTs = Number(state?.updatedAt || 0);
+    const shouldPull = !hadLocalDraftOnBoot && state.turn === 1 && state.messages.length <= 1
+      ? true
+      : cloudTs > localTs;
+
+    if (!shouldPull) return false;
+
+    // Auto-backup the previous local session if it diverged or is a different story
+    const localLastId = state?.messages?.[state.messages.length - 1]?.id;
+    const isDirectAncestor = Boolean(localLastId && cloudState.messages?.some((m) => m.id === localLastId));
+    const hasMeaningfulLocal = state && (state.turn > 1 || (state.messages || []).length > 1 || state.title !== cloudState.title);
+    if (hasMeaningfulLocal && !isDirectAncestor && (localTs > 0 || state.turn > 1)) {
+      await createBackupSnapshot(state, `[Auto-Backup] ${state.title} (Turn ${state.turn})`).catch(() => {});
+    }
+
+    state = cloudState;
+    lastAutosaveLabel = 'Synced';
+    renderAll(false);
+    if (showNotify) showToast(`Synced: ${state.title}`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function renderAll(triggerAutosave = true) {
+  if (triggerAutosave && state) {
+    state.updatedAt = Date.now();
+  }
   renderLeftPanel();
   renderFeed();
   renderChoices();
@@ -274,7 +350,9 @@ function renderFeed() {
     author.className = 'msg-author';
     author.textContent = msg.role === 'user' ? `${state.protagonist.name} (You)` : 'Scene';
     const tag = document.createElement('span');
-    tag.textContent = msg.isImageOnly ? 'Image Prompt' : `Beat ${index + 1}`;
+    const cr = msg.usage?.credits_used ?? msg.imagePromptUsage?.credits_used;
+    const crLabel = typeof cr === 'number' ? ` · ${cr.toFixed(2)} cr` : '';
+    tag.textContent = (msg.isImageOnly ? 'Image' : `Beat ${index + 1}`) + crLabel;
     head.append(author, tag);
     box.appendChild(head);
 
@@ -423,7 +501,7 @@ async function draftSceneImagePrompt(customHint = '', upToIndex = null) {
   const fallback = `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, candid realistic photograph`;
 
   if (settings.provider === 'offline' || !hasBackend) {
-    return customHint ? `${customHint}, ${fallback}` : fallback;
+    return { prompt: customHint ? `${customHint}, ${fallback}` : fallback, usage: null };
   }
 
   try {
@@ -439,12 +517,12 @@ async function draftSceneImagePrompt(customHint = '', upToIndex = null) {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.imagePrompt) {
-      return data.imagePrompt;
+      return { prompt: data.imagePrompt, usage: data.usage || null };
     }
   } catch {
     // fallback if prompt draft call fails
   }
-  return customHint ? `${customHint}, ${fallback}` : fallback;
+  return { prompt: customHint ? `${customHint}, ${fallback}` : fallback, usage: null };
 }
 
 async function generateAiPromptThenImage(msgId, msgIndex = null, customHint = '') {
@@ -456,7 +534,8 @@ async function generateAiPromptThenImage(msgId, msgIndex = null, customHint = ''
 
   const drafted = await draftSceneImagePrompt(customHint, msgIndex);
   target.draftingPrompt = false;
-  await attachImageToMessage(msgId, drafted);
+  if (drafted.usage) target.imagePromptUsage = drafted.usage;
+  await attachImageToMessage(msgId, drafted.prompt);
 }
 
 async function attachImageToMessage(msgId, promptText) {
@@ -482,6 +561,7 @@ async function attachImageToMessage(msgId, promptText) {
     const dataUrl = await blobToDataUrl(blob);
     target.imageUrl = dataUrl;
     target.imageLoading = false;
+    state.updatedAt = Date.now();
     renderFeed();
     saveStoryState(state);
     scheduleAutosave();
@@ -593,6 +673,8 @@ async function submitPlayerTurn(rawInput) {
       }));
 
     let payload;
+    let turnUsage = null;
+    let modelUsed = '';
     if (settings.provider === 'offline') {
       payload = runOfflineRpTurn(state, resolvedInput);
     } else if (!hasBackend && settings.provider === 'groq') {
@@ -607,6 +689,8 @@ async function submitPlayerTurn(rawInput) {
         }
       });
       payload = data.parsed;
+      turnUsage = data.usage || null;
+      modelUsed = data.model || '';
     } else {
       const res = await apiFetch('/api/turn', {
         method: 'POST',
@@ -623,6 +707,8 @@ async function submitPlayerTurn(rawInput) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       payload = data.parsed;
+      turnUsage = data.usage || null;
+      modelUsed = data.model || '';
     }
 
     state.turn += 1;
@@ -636,6 +722,8 @@ async function submitPlayerTurn(rawInput) {
       imagePrompt: payload.imagePrompt || '',
       imageUrl: '',
       options: payload.options || state.options,
+      usage: turnUsage,
+      modelUsed,
       timestamp: Date.now()
     });
   } catch (err) {
@@ -1094,7 +1182,7 @@ function bindEvents() {
     btn.textContent = 'Drafting...';
     const customHint = inp.value.trim();
     const drafted = await draftSceneImagePrompt(customHint);
-    inp.value = drafted;
+    inp.value = drafted.prompt;
     btn.disabled = false;
     btn.textContent = 'Draft Prompt';
   });
@@ -1175,6 +1263,13 @@ function bindEvents() {
   $('menuBrainstormBtn').addEventListener('click', () => {
     closeMenuDropdown();
     toggleRightDrawer('brainstormTab');
+  });
+
+  $('menuBackupBtn').addEventListener('click', async () => {
+    closeMenuDropdown();
+    const saved = await createBackupSnapshot(state);
+    if (saved) showToast(`Backed up: ${saved.name}`);
+    else showToast('Backup saved locally');
   });
 
   $('menuSavesBtn').addEventListener('click', () => {
@@ -1296,6 +1391,7 @@ function bindEvents() {
 
   $('savePromptBtn').addEventListener('click', () => {
     state.masterPrompt = $('masterPromptBox').value;
+    state.updatedAt = Date.now();
     saveStoryState(state);
     scheduleAutosave();
     showToast('Updated story prompt rules');
@@ -1490,31 +1586,18 @@ async function initHealth() {
       // ignore model list errors
     }
 
-    // On a fresh device with no local draft yet, automatically restore newest cloud autosave if available
-    if (hasCloudSaves && !hadLocalDraftOnBoot) {
-      try {
-        const sRes = await apiFetch('/api/saves');
-        const sData = await sRes.json();
-        const latest = (sData.saves || [])[0];
-        if (latest?.id) {
-          const docRes = await apiFetch(`/api/saves/${encodeURIComponent(latest.id)}`);
-          const doc = await docRes.json();
-          if (doc?.state?.protagonist) {
-            state = doc.state;
-            state.saveId = doc.id;
-            lastAutosaveLabel = 'Synced';
-            renderAll(false);
-          }
-        }
-      } catch {
-        // ignore cloud restore error
-      }
-    }
+    await syncFromCloudLive(false);
   }
 
   updateEngineBadge();
   return true;
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && appUnlocked && !busy) {
+    syncFromCloudLive(true);
+  }
+});
 
 importHashCredentials();
 bindEvents();

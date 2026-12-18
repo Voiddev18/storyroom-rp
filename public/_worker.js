@@ -406,7 +406,7 @@ export default {
             { role: 'user', content: buildSceneImagePrompt(gameState, recentMessages, customHint) }
           ]
         });
-        return jsonResponse({ imagePrompt: result.parsed?.imagePrompt || '' });
+        return jsonResponse({ imagePrompt: result.parsed?.imagePrompt || '', usage: result.usage || null });
       } catch (err) {
         return jsonResponse({ error: err.message || 'Image prompt failed' }, err.statusCode || 500);
       }
