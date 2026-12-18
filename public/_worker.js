@@ -227,6 +227,7 @@ async function handleSavesKv(request, env, pathname) {
         }
       }
     }
+    saves = saves.filter((x) => x.id !== 'live_current');
     saves.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     return jsonResponse({ saves });
   }
@@ -257,11 +258,17 @@ async function handleSavesKv(request, env, pathname) {
 
   if (request.method === 'GET') {
     const doc = await kv.get(`save:${saveId}`, 'json');
-    if (!doc) return jsonResponse({ error: 'Save not found' }, 404);
+    if (!doc) {
+      if (saveId === 'live_current') return jsonResponse({ exists: false, state: null }, 200);
+      return jsonResponse({ error: 'Save not found' }, 404);
+    }
     return jsonResponse(doc);
   }
 
   if (request.method === 'DELETE') {
+    if (saveId === 'live_current' || saveId.startsWith('autosave_')) {
+      return jsonResponse({ error: 'Auto-save cannot be deleted' }, 403);
+    }
     await kv.delete(`save:${saveId}`);
     return jsonResponse({ ok: true });
   }

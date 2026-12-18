@@ -2,8 +2,6 @@ import { PRESET_SCENARIOS } from './scenarios.js';
 import {
   buildDirectPollinationsUrl,
   listBrowserSaves,
-  pullSavesFromGithubGist,
-  pushSavesToGithubGist,
   readBrowserSaveMap,
   runDirectBrainstorm,
   runDirectTurn,
@@ -914,7 +912,6 @@ function syncSettingsModal() {
   $('groqApiKeyInput').value = settings.apiKey || '';
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
   $('lmModelInput').value = settings.lmModel || 'local-model';
-  $('githubGistTokenInput').value = settings.githubToken || '';
   $('imageQualitySelect').value = settings.imageQuality || 'hd';
   const isLocalhost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   $('copyPhoneLinkBtn').classList.toggle('hidden', !(isLocalhost && (hasEnvGroqKey || settings.apiKey)));
@@ -967,29 +964,16 @@ async function openSavesModal() {
   await refreshSavesList();
 }
 
-async function getAllSavesMap() {
-  if (!hasCloudSaves) return readBrowserSaveMap();
-  const listRes = await apiFetch('/api/saves');
-  const listData = await listRes.json();
-  const map = {};
-  for (const s of listData.saves || []) {
-    const r = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
-    if (r.ok) {
-      const doc = await r.json();
-      map[doc.id] = doc;
-    }
-  }
-  return map;
-}
-
 function renderSavesRows(saves) {
+  const customSaves = (saves || []).filter((s) => s.id !== 'live_current');
   const listEl = $('savesList');
   listEl.innerHTML = '';
-  if (!saves.length) {
-    listEl.innerHTML = '<div class="empty-hint">No saved roleplays yet. Name your current session above and click <strong>Save Current</strong>.</div>';
+  if (!customSaves.length) {
+    listEl.innerHTML = '<div class="empty-hint">No custom saved roleplays yet (your active session auto-syncs silently in the background). Name a slot above to save a snapshot.</div>';
     return;
   }
-  for (const s of saves) {
+  for (const s of customSaves) {
+    const isProtected = s.id === 'live_current' || String(s.id || '').startsWith('autosave_');
     const row = document.createElement('div');
     row.className = 'save-row';
     const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
@@ -1000,7 +984,7 @@ function renderSavesRows(saves) {
       </div>
       <div class="save-row-actions">
         <button type="button" class="btn primary compact-btn load-save-btn">Load</button>
-        <button type="button" class="btn secondary compact-btn del-save-btn">Delete</button>
+        ${isProtected ? '' : '<button type="button" class="btn secondary compact-btn del-save-btn">Delete</button>'}
       </div>
     `;
     row.querySelector('.save-row-title').textContent = s.name;
@@ -1020,18 +1004,21 @@ function renderSavesRows(saves) {
         showToast(`Loaded: ${s.name}`);
       }
     });
-    row.querySelector('.del-save-btn').addEventListener('click', async () => {
-      if (hasCloudSaves) {
-        await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
-      } else {
-        const map = readBrowserSaveMap();
-        delete map[s.id];
-        writeBrowserSaveMap(map);
-      }
-      cachedSaves = cachedSaves.filter((x) => x.id !== s.id);
-      renderSavesRows(cachedSaves);
-      showToast('Save deleted');
-    });
+    const delBtn = row.querySelector('.del-save-btn');
+    if (delBtn) {
+      delBtn.addEventListener('click', async () => {
+        if (hasCloudSaves) {
+          await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+        } else {
+          const map = readBrowserSaveMap();
+          delete map[s.id];
+          writeBrowserSaveMap(map);
+        }
+        cachedSaves = cachedSaves.filter((x) => x.id !== s.id);
+        renderSavesRows(cachedSaves);
+        showToast('Save deleted');
+      });
+    }
     listEl.appendChild(row);
   }
 }
@@ -1330,60 +1317,6 @@ function bindEvents() {
     }
   });
 
-  $('pushGistBtn').addEventListener('click', async () => {
-    if (!settings.githubToken) {
-      showToast('Add a GitHub token (gist scope) in Model Settings first');
-      return;
-    }
-    try {
-      const map = await getAllSavesMap();
-      const newGistId = await pushSavesToGithubGist({
-        token: settings.githubToken,
-        gistId: settings.gistId,
-        savesMap: map
-      });
-      settings.gistId = newGistId;
-      saveSettings();
-      showToast('Synced saves to Private GitHub Gist!');
-    } catch (err) {
-      showToast(`Gist sync failed: ${err.message}`);
-    }
-  });
-
-  $('pullGistBtn').addEventListener('click', async () => {
-    if (!settings.githubToken) {
-      showToast('Add a GitHub token (gist scope) in Model Settings first');
-      return;
-    }
-    try {
-      const { gistId, savesMap } = await pullSavesFromGithubGist({
-        token: settings.githubToken,
-        gistId: settings.gistId
-      });
-      if (gistId) {
-        settings.gistId = gistId;
-        saveSettings();
-      }
-      const entries = Object.values(savesMap || {});
-      if (hasCloudSaves) {
-        for (const doc of entries) {
-          await apiFetch('/api/saves', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: doc.id, name: doc.name, state: doc.state })
-          });
-        }
-      } else {
-        const merged = { ...readBrowserSaveMap(), ...savesMap };
-        writeBrowserSaveMap(merged);
-      }
-      await refreshSavesList();
-      showToast(`Pulled ${entries.length} save(s) from GitHub Gist`);
-    } catch (err) {
-      showToast(`Gist pull failed: ${err.message}`);
-    }
-  });
-
   $('copyPromptBtn').addEventListener('click', async () => {
     await copyText($('masterPromptBox').value);
     showToast('Master Prompt copied to clipboard!');
@@ -1486,7 +1419,6 @@ function bindEvents() {
     settings.provider = provider;
     settings.manualProvider = true;
     settings.imageQuality = $('imageQualitySelect').value || 'hd';
-    settings.githubToken = $('githubGistTokenInput').value.trim();
     if (provider === 'abacus') {
       settings.abacusModel = $('abacusModelSelect').value;
       settings.abacusApiKey = $('abacusApiKeyInput').value.trim();

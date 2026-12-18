@@ -405,7 +405,7 @@ async function handleSavesApi(req, res, pathname) {
       }
     }
     saves.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return sendJson(res, 200, { saves });
+    return sendJson(res, 200, { saves: saves.filter((x) => x.id !== 'live_current') });
   }
 
   if (req.method === 'POST' && pathname === '/api/saves') {
@@ -449,11 +449,15 @@ async function handleSavesApi(req, res, pathname) {
       const raw = await fs.readFile(filePath, 'utf8');
       return sendJson(res, 200, JSON.parse(raw));
     } catch {
+      if (saveId === 'live_current') return sendJson(res, 200, { exists: false, state: null });
       return sendJson(res, 404, { error: 'Save not found' });
     }
   }
 
   if (req.method === 'DELETE') {
+    if (saveId === 'live_current' || saveId.startsWith('autosave_')) {
+      return sendJson(res, 403, { error: 'Auto-save cannot be deleted' });
+    }
     await fs.unlink(filePath).catch(() => {});
     return sendJson(res, 200, { ok: true });
   }
