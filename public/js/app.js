@@ -53,7 +53,7 @@ function loadSettings() {
     passcode: '',
     lengthMode: 'standard',
     fontSize: 'md',
-    collapsedSections: { myInfo: false, cast: false, inventory: false }
+    activeLeftTab: 'cast'
   };
 }
 
@@ -491,7 +491,7 @@ function renderLeftPanel() {
   $('sceneTime').textContent = `${sc.timeOfDay} (Day ${sc.day})`;
   $('sceneAtmos').textContent = sc.atmosphere;
 
-  $('castCountTag').textContent = `${state.cast.length} people`;
+  $('castCountTag').textContent = String(state.cast.length);
   const castList = $('castList');
   castList.innerHTML = '';
 
@@ -577,7 +577,7 @@ function renderLeftPanel() {
       : []
     ).map((x) => x.toLowerCase())
   );
-  if ($('invCountTag')) $('invCountTag').textContent = `${inv.length} item${inv.length === 1 ? '' : 's'}`;
+  if ($('invCountTag')) $('invCountTag').textContent = String(inv.length);
   const invList = $('inventoryList');
   if (invList) {
     invList.innerHTML = '';
@@ -601,24 +601,30 @@ function renderLeftPanel() {
       }
     }
   }
-  applyCollapsedSections();
+  setLeftDrawerTab(settings.activeLeftTab || 'cast', false);
 }
 
-function applyCollapsedSections() {
-  const col = settings.collapsedSections || {};
-  const map = {
-    myInfo: 'myInfoCard',
-    cast: 'castCard',
-    inventory: 'inventoryCard'
-  };
-  for (const [key, cardId] of Object.entries(map)) {
-    const card = $(cardId);
-    if (!card) continue;
-    const isCollapsed = Boolean(col[key]);
-    card.classList.toggle('collapsed', isCollapsed);
-    const btn = card.querySelector('.card-collapse-head');
-    if (btn) btn.setAttribute('aria-expanded', String(!isCollapsed));
+function setLeftDrawerTab(tabKey = 'cast', persist = true) {
+  const key = ['myInfo', 'cast', 'inventory'].includes(tabKey) ? tabKey : 'cast';
+  if (persist) {
+    settings.activeLeftTab = key;
+    saveSettings();
   }
+  document.querySelectorAll('.left-tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.leftTab === key);
+  });
+  const map = {
+    myInfo: 'leftPaneMyInfo',
+    cast: 'leftPaneCast',
+    inventory: 'leftPaneInventory'
+  };
+  Object.entries(map).forEach(([k, id]) => {
+    const pane = $(id);
+    if (!pane) return;
+    const active = k === key;
+    pane.classList.toggle('active', active);
+    if (active) pane.scrollTop = 0;
+  });
 }
 
 function createDialogueBlockEl(d) {
@@ -646,6 +652,13 @@ function buildRelChangeEl(deltaEvents) {
     chip.className = 'rel-chip';
     chip.title = 'Open Character & Cast';
     chip.addEventListener('click', () => {
+      const targetTab =
+        ev.type === 'player'
+          ? ev.positive || ev.negative
+            ? 'inventory'
+            : 'myInfo'
+          : 'cast';
+      setLeftDrawerTab(targetTab);
       if (window.innerWidth <= 780) toggleCastDrawer();
     });
 
@@ -1956,16 +1969,9 @@ function bindEvents() {
     $('workspace').classList.remove('cast-open');
   });
 
-  document.querySelectorAll('.card-collapse-head').forEach((btn) => {
+  document.querySelectorAll('.left-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const key = btn.dataset.collapse;
-      if (!key) return;
-      if (!settings.collapsedSections || typeof settings.collapsedSections !== 'object') {
-        settings.collapsedSections = { myInfo: false, cast: false, inventory: false };
-      }
-      settings.collapsedSections[key] = !settings.collapsedSections[key];
-      saveSettings();
-      applyCollapsedSections();
+      setLeftDrawerTab(btn.dataset.leftTab || 'cast');
     });
   });
 

@@ -70,16 +70,18 @@
           <button class="icon-close" id="closeLeftDrawerBtn" type="button" aria-label="Close cast">&times;</button>
         </div>
 
-        <section class="card collapsible-card" id="myInfoCard">
-          <button type="button" class="card-collapse-head" data-collapse="myInfo" aria-expanded="true">
-            <span class="collapse-title-wrap">
-              <span class="collapse-title">My Information</span>
-              <span class="tag" id="proNameHeader">Protagonist</span>
-              <span class="muted-small" id="proAgeTag">Age 21</span>
-            </span>
-            <span class="collapse-chevron" aria-hidden="true">&#9662;</span>
-          </button>
-          <div class="collapsible-body" id="myInfoBody">
+        <div class="left-tab-bar" id="leftTabBar" role="tablist">
+          <button type="button" class="left-tab-btn" data-left-tab="myInfo">My Info</button>
+          <button type="button" class="left-tab-btn active" data-left-tab="cast">Cast (<span id="castCountTag">0</span>)</button>
+          <button type="button" class="left-tab-btn" data-left-tab="inventory">Items (<span id="invCountTag">0</span>)</button>
+        </div>
+
+        <div class="left-tab-pane" id="leftPaneMyInfo">
+          <section class="card">
+            <div class="card-head">
+              <h2 id="proNameHeader">Protagonist</h2>
+              <span class="tag" id="proAgeTag">Age 21</span>
+            </div>
             <p class="muted-small" id="proLookText"></p>
             <div class="trait-pill" id="proTraitsText"></div>
             <div class="pro-stats-wrap" id="proStatsWrap"></div>
@@ -98,34 +100,16 @@
                 <span class="scene-val" id="sceneAtmos"></span>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section class="card cast-card collapsible-card" id="castCard">
-          <button type="button" class="card-collapse-head" data-collapse="cast" aria-expanded="true">
-            <span class="collapse-title-wrap">
-              <span class="collapse-title">People &amp; Dynamics</span>
-              <span class="muted-small" id="castCountTag"></span>
-            </span>
-            <span class="collapse-chevron" aria-hidden="true">&#9662;</span>
-          </button>
-          <div class="collapsible-body cast-list-wrap" id="castBody">
-            <div class="cast-list" id="castList"></div>
-          </div>
-        </section>
+        <div class="left-tab-pane active" id="leftPaneCast">
+          <div class="cast-list" id="castList"></div>
+        </div>
 
-        <section class="card collapsible-card" id="inventoryCard">
-          <button type="button" class="card-collapse-head" data-collapse="inventory" aria-expanded="true">
-            <span class="collapse-title-wrap">
-              <span class="collapse-title">Inventory</span>
-              <span class="muted-small" id="invCountTag"></span>
-            </span>
-            <span class="collapse-chevron" aria-hidden="true">&#9662;</span>
-          </button>
-          <div class="collapsible-body" id="inventoryBody">
-            <div class="inventory-list" id="inventoryList"></div>
-          </div>
-        </section>
+        <div class="left-tab-pane" id="leftPaneInventory">
+          <div class="inventory-list" id="inventoryList"></div>
+        </div>
       </aside>
 
       <!-- CENTER STAGE: STORY FEED + A/B CHOICES + SMART NEXT/SEND -->

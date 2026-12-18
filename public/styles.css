@@ -383,68 +383,57 @@ html, body {
 }
 
 .left-panel {
-  overflow-y: auto;
+  overflow: hidden;
 }
 
-.collapsible-card {
+.left-tab-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px;
   flex-shrink: 0;
 }
 
-.card-collapse-head {
-  width: 100%;
+.left-tab-btn {
   border: none;
   background: transparent;
-  color: var(--text);
-  font-family: inherit;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.collapse-title-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.collapse-title-wrap .muted-small {
-  margin: 0 !important;
-  line-height: 1.25;
-}
-
-.collapse-title-wrap .tag {
-  line-height: 1.2;
-}
-
-.collapse-title {
-  font-size: 13.5px;
-  font-weight: 650;
-  line-height: 1.25;
-}
-
-.collapse-chevron {
   color: var(--muted);
-  font-size: 13px;
-  transition: transform 0.16s ease;
-  flex-shrink: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 4px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
 }
 
-.collapsible-card.collapsed .collapse-chevron {
-  transform: rotate(-90deg);
+.left-tab-btn.active {
+  background: var(--card-2);
+  color: var(--accent);
 }
 
-.collapsible-body {
-  margin-top: 9px;
-}
-
-.collapsible-card.collapsed .collapsible-body {
+.left-tab-pane {
   display: none;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.left-tab-pane.active {
+  display: flex;
+}
+
+.left-tab-pane .cast-list {
+  flex: none;
+  overflow: visible;
+  padding-right: 0;
 }
 
 .inventory-list {
@@ -1654,17 +1643,11 @@ input:focus, textarea:focus, select:focus {
     bottom: 0;
     width: min(330px, 88vw);
     z-index: 45;
-    overflow-y: auto;
+    overflow: hidden;
     padding-top: max(12px, env(safe-area-inset-top, 12px));
     padding-bottom: max(14px, env(safe-area-inset-bottom, 14px));
     box-shadow: 12px 0 34px rgba(0, 0, 0, 0.65);
     overscroll-behavior: contain;
-  }
-
-  .workspace.cast-open .cast-card,
-  .workspace.cast-open .cast-list {
-    flex: none;
-    overflow: visible;
   }
 
   .workspace.drawer-open .right-panel {
