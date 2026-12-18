@@ -927,6 +927,40 @@ async function saveCurrentRoleplay() {
   }
 }
 
+function renderNumpadDots() {
+  const dots = document.querySelectorAll('#pinDots span');
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle('filled', idx < numpadCode.length);
+  });
+}
+
+async function submitNumpadUnlock() {
+  if (!numpadCode.length) return;
+  $('lockErrorText').textContent = '';
+  settings.passcode = numpadCode;
+  saveSettings();
+  const ok = await initHealth();
+  if (!ok) {
+    numpadCode = '';
+    renderNumpadDots();
+    $('lockErrorText').textContent = 'Wrong access code';
+  }
+}
+
+function revealUnlockedApp() {
+  appUnlocked = true;
+  $('bootScreen').classList.add('hidden');
+  $('passcodeModal').classList.add('hidden');
+  $('appShell').classList.remove('hidden');
+}
+
+function lockAppScreen() {
+  appUnlocked = false;
+  $('appShell').classList.add('hidden');
+  $('bootScreen').classList.remove('hidden');
+  $('passcodeModal').classList.remove('hidden');
+}
+
 function bindEvents() {
   $('playerInput').addEventListener('input', updateSendButtonLabel);
 
@@ -1220,40 +1254,6 @@ function bindEvents() {
       showToast(`Could not build link: ${err.message}`);
     }
   });
-
-function renderNumpadDots() {
-  const dots = document.querySelectorAll('#pinDots span');
-  dots.forEach((dot, idx) => {
-    dot.classList.toggle('filled', idx < numpadCode.length);
-  });
-}
-
-async function submitNumpadUnlock() {
-  if (!numpadCode.length) return;
-  $('lockErrorText').textContent = '';
-  settings.passcode = numpadCode;
-  saveSettings();
-  const ok = await initHealth();
-  if (!ok) {
-    numpadCode = '';
-    renderNumpadDots();
-    $('lockErrorText').textContent = 'Wrong access code';
-  }
-}
-
-function revealUnlockedApp() {
-  appUnlocked = true;
-  $('bootScreen').classList.add('hidden');
-  $('passcodeModal').classList.add('hidden');
-  $('appShell').classList.remove('hidden');
-}
-
-function lockAppScreen() {
-  appUnlocked = false;
-  $('appShell').classList.add('hidden');
-  $('bootScreen').classList.remove('hidden');
-  $('passcodeModal').classList.remove('hidden');
-}
 
   document.querySelectorAll('#numpadGrid [data-digit]').forEach((btn) => {
     btn.addEventListener('click', () => {

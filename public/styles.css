@@ -1305,6 +1305,7 @@ input:focus, textarea:focus, select:focus {
   background: #0a0c10;
   display: grid;
   place-items: center;
+  overflow-y: auto;
   padding: max(16px, env(safe-area-inset-top, 16px)) 16px max(20px, env(safe-area-inset-bottom, 20px));
   z-index: 100;
 }
