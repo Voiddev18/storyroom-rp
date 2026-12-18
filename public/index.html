@@ -23,8 +23,6 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="btn secondary pill-top-btn" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
-
         <div class="menu-wrap">
           <button class="btn secondary hamburger-btn circle-icon-btn" id="menuToggleBtn" type="button" aria-label="Menu" aria-expanded="false">
             <span class="hamburger-lines" aria-hidden="true">
@@ -42,12 +40,6 @@
               </div>
             </div>
             <div class="menu-sep"></div>
-            <button class="menu-item" id="menuPromptBtn" type="button">Copyable Prompt</button>
-            <button class="menu-item" id="menuBrainstormBtn" type="button">Brainstorm &amp; New Story</button>
-            <div class="menu-sep"></div>
-            <button class="menu-item" id="menuBackupBtn" type="button">Backup Current Story</button>
-            <button class="menu-item" id="menuSavesBtn" type="button">Saved Roleplays</button>
-            <button class="menu-item" id="menuPresetsBtn" type="button">Stories &amp; Presets</button>
             <button class="menu-item menu-item-split" id="menuSettingsBtn" type="button">
               <span>Model Settings</span>
               <span class="menu-item-engine">
@@ -55,8 +47,10 @@
                 <span id="engineStatusText">Connecting...</span>
               </span>
             </button>
+            <button class="menu-item" id="menuSavesBtn" type="button">My Stories</button>
+            <button class="menu-item" id="menuPresetsBtn" type="button">New Story &amp; Presets</button>
+            <button class="menu-item" id="menuPromptBtn" type="button">Prompt &amp; Brainstorm</button>
             <button class="menu-item" id="menuDevBtn" type="button">Dev Inspector</button>
-            <button class="menu-item" id="menuExportBtn" type="button">Export Markdown</button>
           </div>
         </div>
       </div>
@@ -236,11 +230,11 @@
     </main>
   </div>
 
-  <!-- SAVED ROLEPLAYS MODAL -->
+  <!-- MY STORIES MODAL -->
   <div class="modal-backdrop hidden" id="savesModal">
     <div class="modal-card wide-modal">
       <div class="modal-head">
-        <h2>Saved Roleplays</h2>
+        <h2>My Stories</h2>
         <button class="icon-close" data-close="savesModal" type="button">&times;</button>
       </div>
 
@@ -253,7 +247,7 @@
           <div class="storage-bar-fill" id="savesStorageFill" style="width:0%"></div>
         </div>
         <div class="muted-small" id="savesStorageHint" style="margin-top:5px;">
-          Each story saves to its own slot (up to 10 images per story, oldest rotates out automatically).
+          Auto-saved after every prompt and whenever you switch stories (up to 10 images per story).
         </div>
       </div>
 
@@ -266,20 +260,6 @@
       </div>
 
       <div class="saves-list" id="savesList"></div>
-
-      <div class="divider"></div>
-      <div class="save-create-row">
-        <input type="text" id="saveSlotNameInput" placeholder="Save checkpoint snapshot (e.g. 'Bailey - Before the Will')" />
-        <button class="btn primary" id="saveSlotSubmitBtn" type="button">Save Snapshot</button>
-      </div>
-
-      <div class="save-create-row" style="margin-top:8px; flex-wrap:wrap;">
-        <button class="btn secondary compact-btn" id="downloadSaveJsonBtn" type="button">Download .json</button>
-        <label class="btn secondary compact-btn" style="cursor:pointer;">
-          Import .json
-          <input type="file" id="importSaveJsonInput" accept="application/json,.json" class="hidden" />
-        </label>
-      </div>
     </div>
   </div>
 
@@ -407,11 +387,34 @@
       <div class="dev-pane" id="devPaneRaw">
         <div class="dev-toolbar">
           <span class="muted-small" id="devLogCountLabel">Recent API Calls</span>
-          <button class="btn secondary compact-btn" id="devCopyStateBtn" type="button">Copy State JSON</button>
+          <div class="dev-file-actions">
+            <button class="btn secondary compact-btn" id="downloadSaveJsonBtn" type="button">Download .json</button>
+            <label class="btn secondary compact-btn" style="cursor:pointer;">
+              Import .json
+              <input type="file" id="importSaveJsonInput" accept="application/json,.json" class="hidden" />
+            </label>
+            <button class="btn secondary compact-btn" id="menuExportBtn" type="button">Export .md</button>
+            <button class="btn secondary compact-btn" id="devCopyStateBtn" type="button">Copy JSON</button>
+          </div>
         </div>
         <div class="dev-logs-list" id="devApiLogsList"></div>
         <div class="dev-section-title">Live Story State JSON</div>
         <pre class="dev-pre" id="devRawStatePre"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div class="modal-backdrop hidden" id="confirmModal" style="z-index:55;">
+    <div class="modal-card confirm-modal-card">
+      <div class="modal-head">
+        <h2 id="confirmTitle">Confirm</h2>
+        <button class="icon-close" id="confirmCloseBtn" type="button">&times;</button>
+      </div>
+      <p class="confirm-msg" id="confirmMessage"></p>
+      <div class="modal-actions">
+        <button class="btn secondary" id="confirmCancelBtn" type="button">Cancel</button>
+        <button class="btn primary" id="confirmOkBtn" type="button">Continue</button>
       </div>
     </div>
   </div>

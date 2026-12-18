@@ -329,30 +329,38 @@ async function persistStorySlot(targetState, { isActive = false, status = 'activ
   };
 }
 
-async function persistCurrentStoryBeforeSwitch() {
+async function persistCurrentStoryBeforeSwitch(forceSave = false) {
   if (!appUnlocked || !state?.protagonist) return;
   clearTimeout(autosaveTimer);
-  const hasProgress = state.turn > 1 || (state.messages || []).length > 1 || (state.storyId && cachedSaves.some((s) => s.id === state.storyId));
+  const hasProgress = forceSave || state.turn > 1 || (state.messages || []).length > 1 || (state.storyId && cachedSaves.some((s) => s.id === state.storyId));
   if (!hasProgress) return;
   await persistStorySlot(state, { isActive: false, status: 'active' }).catch(() => {});
 }
 
-function scheduleAutosave() {
+async function flushAutosaveNow() {
   if (!hasCloudSaves || !appUnlocked || !state?.protagonist) return;
   clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(async () => {
-    try {
-      const saved = await persistStorySlot(state, { isActive: true, status: 'active' });
-      if (saved) {
-        lastAutosaveLabel = 'Synced';
-        lastCloudSyncAt = Date.now();
-        $('storyTitleLine').textContent = state.title || 'Untitled Story';
-        $('storyMetaLine').textContent = `Turn ${state.turn} · ${lastAutosaveLabel}`;
-      }
-    } catch {
-      // silent background autosave retry next turn
+  try {
+    const saved = await persistStorySlot(state, { isActive: true, status: 'active' });
+    if (saved) {
+      lastAutosaveLabel = 'Synced';
+      lastCloudSyncAt = Date.now();
+      if ($('storyTitleLine')) $('storyTitleLine').textContent = state.title || 'Untitled Story';
+      if ($('storyMetaLine')) $('storyMetaLine').textContent = `Turn ${state.turn} · ${lastAutosaveLabel}`;
     }
-  }, 350);
+  } catch {
+    // silent retry on next prompt
+  }
+}
+
+function scheduleAutosave(immediate = false) {
+  if (!hasCloudSaves || !appUnlocked || !state?.protagonist) return;
+  clearTimeout(autosaveTimer);
+  if (immediate) {
+    flushAutosaveNow();
+    return;
+  }
+  autosaveTimer = setTimeout(flushAutosaveNow, 250);
 }
 
 async function syncFromCloudLive(showNotify = false) {
@@ -382,14 +390,6 @@ async function syncFromCloudLive(showNotify = false) {
       ensureStoryId(state);
       activeCloudStoryId = doc.id || state.storyId;
       return false;
-    }
-
-    // Auto-backup the previous local session if it diverged
-    const localLastId = state?.messages?.[state.messages.length - 1]?.id;
-    const isDirectAncestor = Boolean(localLastId && cloudState.messages?.some((m) => m.id === localLastId));
-    const hasMeaningfulLocal = state && (state.turn > 1 || (state.messages || []).length > 1 || state.title !== cloudState.title);
-    if (hasMeaningfulLocal && !isDirectAncestor && !isDifferentStory && (localTs > 0 || state.turn > 1)) {
-      await createBackupSnapshot(state, `[Auto-Backup] ${state.title} (Turn ${state.turn})`).catch(() => {});
     }
 
     cloudState.messages = stripErrorMessages(cloudState.messages);
@@ -920,10 +920,17 @@ function renderPresetsModal() {
     card.querySelector('.tag').textContent = preset.vibe;
     card.querySelector('p').textContent = preset.premise;
     card.querySelector('button').addEventListener('click', async () => {
-      await persistCurrentStoryBeforeSwitch();
+      const ok = await showConfirmModal({
+        title: 'Start New Story?',
+        message: `Your current story ("${state.title}", Turn ${state.turn}) is automatically saved under Active Stories. Switch to "${preset.title}"?`,
+        confirmLabel: 'Save Old & Start New'
+      });
+      if (!ok) return;
+      await persistCurrentStoryBeforeSwitch(true);
       state = createNewStoryState(preset.id);
       closeModal('storiesModal');
-      renderAll();
+      renderAll(false);
+      await flushAutosaveNow();
       showToast(`Started: ${preset.title}`);
     });
     grid.appendChild(card);
@@ -1169,7 +1176,10 @@ async function submitPlayerTurn(rawInput) {
     });
   } finally {
     busy = false;
-    renderAll(turnSucceeded);
+    renderAll(false);
+    if (turnSucceeded) {
+      await flushAutosaveNow();
+    }
   }
 }
 
@@ -1258,9 +1268,16 @@ function renderBrainstormIdeas() {
     });
 
     card.querySelector('.play-idea-btn').addEventListener('click', async () => {
-      await persistCurrentStoryBeforeSwitch();
+      const ok = await showConfirmModal({
+        title: 'Start New Story?',
+        message: `Your current story ("${state.title}", Turn ${state.turn}) is automatically saved under Active Stories. Start "${idea.title || 'New Story'}"?`,
+        confirmLabel: 'Save Old & Start New'
+      });
+      if (!ok) return;
+      await persistCurrentStoryBeforeSwitch(true);
       state = buildStateFromTemplate(idea);
-      renderAll();
+      renderAll(false);
+      await flushAutosaveNow();
       showToast(`Launched: ${state.title}`);
     });
 
@@ -1310,10 +1327,18 @@ async function launchCustomWorldFromPrompt(promptText, extra = {}) {
       tpl = data.parsed;
     }
 
-    await persistCurrentStoryBeforeSwitch();
+    const nextTitle = tpl?.title || 'Custom Story';
+    const ok = await showConfirmModal({
+      title: 'Start New Story?',
+      message: `Your current story ("${state.title}", Turn ${state.turn}) is automatically saved under Active Stories. Start "${nextTitle}"?`,
+      confirmLabel: 'Save Old & Start New'
+    });
+    if (!ok) return;
+    await persistCurrentStoryBeforeSwitch(true);
     state = buildStateFromTemplate(tpl);
     closeModal('storiesModal');
-    renderAll();
+    renderAll(false);
+    await flushAutosaveNow();
     showToast(`Started: ${state.title}`);
   } catch (err) {
     showToast(`Could not build scene: ${err.message}`);
@@ -1334,6 +1359,33 @@ async function copyText(text) {
     document.execCommand('copy');
     tmp.remove();
   }
+}
+
+function showConfirmModal({ title = 'Confirm', message = '', confirmLabel = 'Continue', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const modal = $('confirmModal');
+    const okBtn = $('confirmOkBtn');
+    const cancelBtn = $('confirmCancelBtn');
+    const closeBtn = $('confirmCloseBtn');
+    $('confirmTitle').textContent = title;
+    $('confirmMessage').textContent = message;
+    okBtn.textContent = confirmLabel;
+    okBtn.className = danger ? 'btn danger' : 'btn primary';
+    modal.classList.remove('hidden');
+
+    const cleanup = (result) => {
+      modal.classList.add('hidden');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      closeBtn.removeEventListener('click', onCancel);
+      resolve(result);
+    };
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    closeBtn.addEventListener('click', onCancel);
+  });
 }
 
 function openModal(id) {
@@ -1606,8 +1658,10 @@ function setSavesTab(tab) {
 }
 
 async function openSavesModal() {
-  $('saveSlotNameInput').value = `${state.title} (Checkpoint T${state.turn})`;
   openModal('savesModal');
+  if (appUnlocked && state?.protagonist) {
+    await flushAutosaveNow();
+  }
   await refreshSavesList();
 }
 
@@ -1730,6 +1784,13 @@ function renderSavesRows(saves) {
     const delBtn = row.querySelector('.del-save-btn');
     if (delBtn) {
       delBtn.addEventListener('click', async () => {
+        const ok = await showConfirmModal({
+          title: 'Delete Story?',
+          message: `Permanently delete "${s.name}" (Turn ${s.turn || 1})? This cannot be undone.`,
+          confirmLabel: 'Delete Permanently',
+          danger: true
+        });
+        if (!ok) return;
         if (hasCloudSaves) {
           await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
         } else {
@@ -1775,42 +1836,6 @@ async function refreshSavesList(optimisticSave = null) {
     renderSavesRows(saves);
   } catch (err) {
     listEl.innerHTML = `<div class="empty-hint">Could not load saves: ${err.message}</div>`;
-  }
-}
-
-async function saveCurrentRoleplay() {
-  const nameInput = $('saveSlotNameInput');
-  const name = nameInput.value.trim() || `${state.title} (Checkpoint T${state.turn})`;
-  const btn = $('saveSlotSubmitBtn');
-  btn.disabled = true;
-  try {
-    let savedMeta = null;
-    const snapId = `snap_${Date.now().toString(36)}`;
-    const copy = structuredClone(state);
-    copy.undoSnapshot = null;
-    copy.storyId = snapId;
-    if (hasCloudSaves) {
-      const res = await apiFetch('/api/saves', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: snapId, name, status: 'active', isActive: false, state: copy })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      savedMeta = data.save || null;
-    } else {
-      const map = readBrowserSaveMap();
-      const doc = { id: snapId, name, status: 'active', updatedAt: Date.now(), state: copy };
-      map[snapId] = doc;
-      writeBrowserSaveMap(map);
-      savedMeta = { id: snapId, storyId: snapId, name, protagonist: state.protagonist?.name, turn: state.turn, status: 'active', updatedAt: doc.updatedAt };
-    }
-    await refreshSavesList(savedMeta);
-    showToast(`Saved snapshot: ${name}`);
-  } catch (err) {
-    showToast(`Save failed: ${err.message}`);
-  } finally {
-    btn.disabled = false;
   }
 }
 
@@ -1996,18 +2021,6 @@ function bindEvents() {
     toggleRightDrawer('promptTab');
   });
 
-  $('menuBrainstormBtn').addEventListener('click', () => {
-    closeMenuDropdown();
-    toggleRightDrawer('brainstormTab');
-  });
-
-  $('menuBackupBtn').addEventListener('click', async () => {
-    closeMenuDropdown();
-    const saved = await createBackupSnapshot(state);
-    if (saved) showToast(`Backed up: ${saved.name}`);
-    else showToast('Backup saved locally');
-  });
-
   $('menuSavesBtn').addEventListener('click', () => {
     closeMenuDropdown();
     openSavesModal();
@@ -2051,7 +2064,6 @@ function bindEvents() {
   });
 
   $('menuExportBtn').addEventListener('click', () => {
-    closeMenuDropdown();
     const md = exportStoryMarkdown(state);
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');
@@ -2060,9 +2072,6 @@ function bindEvents() {
     a.click();
     URL.revokeObjectURL(a.href);
   });
-
-  $('quickSaveBtn').addEventListener('click', openSavesModal);
-  $('saveSlotSubmitBtn').addEventListener('click', saveCurrentRoleplay);
 
   document.querySelectorAll('.saves-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => setSavesTab(btn.dataset.savesTab));
@@ -2090,9 +2099,13 @@ function bindEvents() {
       const parsed = JSON.parse(await file.text());
       const importedState = parsed?.state || parsed;
       if (!importedState?.protagonist) throw new Error('Invalid save file');
+      await persistCurrentStoryBeforeSwitch(true);
+      importedState.messages = stripErrorMessages(importedState.messages || []);
+      ensureStoryId(importedState);
       state = importedState;
-      closeModal('savesModal');
-      renderAll();
+      closeModal('devModal');
+      renderAll(false);
+      await flushAutosaveNow();
       showToast(`Imported: ${state.title}`);
     } catch (err) {
       showToast(`Import failed: ${err.message}`);

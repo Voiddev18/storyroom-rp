@@ -177,6 +177,34 @@ html, body {
   background: #ebb06f;
 }
 
+.btn.danger {
+  background: rgba(247, 118, 142, 0.16);
+  border-color: rgba(247, 118, 142, 0.55);
+  color: #ffd0d9;
+  font-weight: 600;
+}
+
+.btn.danger:hover {
+  background: rgba(247, 118, 142, 0.28);
+}
+
+.confirm-modal-card {
+  max-width: 400px;
+}
+
+.confirm-msg {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.dev-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .btn.secondary {
   background: var(--card);
 }
