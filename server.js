@@ -1,4 +1,5 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SAVES_DIR = path.join(__dirname, 'saves');
 const PORT = Number(process.env.PORT || 3456);
-const HOST = '127.0.0.1';
+const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 
 // Load local .env if present without overriding existing environment variables
 try {
@@ -175,15 +176,43 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function checkPasscode(req) {
+  const expected = process.env.APP_PASSCODE || '';
+  if (!expected) return true;
+  const provided = String(req.headers['x-app-passcode'] || '');
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 async function handleApi(req, res, requestUrl) {
   const pathname = requestUrl.pathname;
+  const requiresPasscode = Boolean(process.env.APP_PASSCODE);
+  const passcodeValid = checkPasscode(req);
 
   if (req.method === 'GET' && pathname === '/api/health') {
     return sendJson(res, 200, {
       ok: true,
       hasEnvGroqKey: Boolean(process.env.GROQ_API_KEY),
+      requiresPasscode,
+      passcodeValid,
       node: process.version
     });
+  }
+
+  if (!passcodeValid) {
+    return sendJson(res, 401, { error: 'Passcode required', requiresPasscode: true });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/local-phone-link') {
+    const remote = req.socket?.remoteAddress || '';
+    const isLocalhost = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+    if (!isLocalhost || requiresPasscode || process.env.RENDER || !process.env.GROQ_API_KEY) {
+      return sendJson(res, 403, { error: 'Only available on local PC session' });
+    }
+    const url = `https://voiddev18.github.io/storyroom-rp/#groq=${encodeURIComponent(process.env.GROQ_API_KEY)}`;
+    return sendJson(res, 200, { url });
   }
 
   if (req.method === 'GET' && pathname === '/api/models') {

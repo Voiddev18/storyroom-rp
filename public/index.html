@@ -298,8 +298,23 @@
       <label class="field-label" for="githubGistTokenInput">GitHub Gist Token (optional — <code>gist</code> scope, syncs saves between PC &amp; phone)</label>
       <input type="password" id="githubGistTokenInput" placeholder="Stored only in this browser, never sent anywhere else" />
 
-      <div class="modal-actions">
+      <div class="modal-actions" style="justify-content:space-between;">
+        <button class="btn secondary hidden" id="copyPhoneLinkBtn" type="button" title="Copies a private GitHub Pages link pre-filled with your Groq key">Copy Phone Setup Link</button>
         <button class="btn primary" id="saveSettingsBtn" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PASSCODE UNLOCK MODAL -->
+  <div class="modal-backdrop hidden" id="passcodeModal">
+    <div class="modal-card" style="max-width:360px;">
+      <div class="modal-head">
+        <h2>Enter Access Code</h2>
+      </div>
+      <p class="muted-small">Enter the server access code to unlock STORYROOM.</p>
+      <input type="password" id="passcodeInput" placeholder="Access code (e.g. 8888)" autocomplete="current-password" />
+      <div class="modal-actions">
+        <button class="btn primary" id="unlockPasscodeBtn" type="button">Unlock</button>
       </div>
     </div>
   </div>

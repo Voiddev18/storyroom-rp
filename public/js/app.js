@@ -40,6 +40,7 @@ function loadSettings() {
     baseUrl: 'http://127.0.0.1:1234/v1/chat/completions',
     githubToken: '',
     gistId: '',
+    passcode: '',
     lengthMode: 'standard'
   };
 }
@@ -50,6 +51,35 @@ let busy = false;
 let hasEnvGroqKey = false;
 let hasBackend = false;
 let latestIdeas = [];
+
+function importHashCredentials() {
+  const hash = String(window.location.hash || '').replace(/^#/, '');
+  if (!hash) return;
+  const params = new URLSearchParams(hash);
+  let changed = false;
+  const gKey = params.get('groq');
+  if (gKey) {
+    settings.apiKey = gKey.trim();
+    settings.provider = 'groq';
+    changed = true;
+  }
+  const gistTok = params.get('gist');
+  if (gistTok) {
+    settings.githubToken = gistTok.trim();
+    changed = true;
+  }
+  if (changed) {
+    saveSettings();
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    setTimeout(() => showToast('Device setup applied from link!'), 250);
+  }
+}
+
+function apiFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (settings.passcode) headers['x-app-passcode'] = settings.passcode;
+  return fetch(url, { ...options, headers });
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -321,7 +351,7 @@ async function attachImageToMessage(msgId, promptText) {
 
   const url = hasBackend ? buildImageUrl(cleanPrompt) : buildDirectPollinationsUrl(cleanPrompt);
   try {
-    const res = await fetch(url);
+    const res = await (hasBackend ? apiFetch(url) : fetch(url));
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       const msg = err?.error?.message || err?.error || `HTTP ${res.status}`;
@@ -425,7 +455,7 @@ async function submitPlayerTurn(rawInput) {
       });
       payload = data.parsed;
     } else {
-      const res = await fetch('/api/turn', {
+      const res = await apiFetch('/api/turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -500,7 +530,7 @@ async function runBrainstorm() {
       });
       ideas = Array.isArray(data.parsed?.ideas) ? data.parsed.ideas : [];
     } else {
-      const res = await fetch('/api/brainstorm', {
+      const res = await apiFetch('/api/brainstorm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -596,7 +626,7 @@ async function launchCustomWorldFromPrompt(promptText, extra = {}) {
       });
       tpl = data.parsed;
     } else {
-      const res = await fetch('/api/generate-world', {
+      const res = await apiFetch('/api/generate-world', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -657,6 +687,7 @@ function syncSettingsModal() {
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
   $('lmModelInput').value = settings.model || 'local-model';
   $('githubGistTokenInput').value = settings.githubToken || '';
+  $('copyPhoneLinkBtn').classList.toggle('hidden', !(hasEnvGroqKey || settings.apiKey));
   toggleProviderFields();
 }
 
@@ -700,11 +731,11 @@ async function openSavesModal() {
 
 async function getAllSavesMap() {
   if (!hasBackend) return readBrowserSaveMap();
-  const listRes = await fetch('/api/saves');
+  const listRes = await apiFetch('/api/saves');
   const listData = await listRes.json();
   const map = {};
   for (const s of listData.saves || []) {
-    const r = await fetch(`/api/saves/${encodeURIComponent(s.id)}`);
+    const r = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
     if (r.ok) {
       const doc = await r.json();
       map[doc.id] = doc;
@@ -719,7 +750,7 @@ async function refreshSavesList() {
   try {
     let saves = [];
     if (hasBackend) {
-      const res = await fetch('/api/saves');
+      const res = await apiFetch('/api/saves');
       const data = await res.json();
       saves = Array.isArray(data.saves) ? data.saves : [];
     } else {
@@ -749,7 +780,7 @@ async function refreshSavesList() {
       row.querySelector('.load-save-btn').addEventListener('click', async () => {
         let doc = null;
         if (hasBackend) {
-          const loadRes = await fetch(`/api/saves/${encodeURIComponent(s.id)}`);
+          const loadRes = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
           doc = await loadRes.json();
         } else {
           doc = readBrowserSaveMap()[s.id];
@@ -763,7 +794,7 @@ async function refreshSavesList() {
       });
       row.querySelector('.del-save-btn').addEventListener('click', async () => {
         if (hasBackend) {
-          await fetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+          await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
         } else {
           const map = readBrowserSaveMap();
           delete map[s.id];
@@ -786,7 +817,7 @@ async function saveCurrentRoleplay() {
   btn.disabled = true;
   try {
     if (hasBackend) {
-      const res = await fetch('/api/saves', {
+      const res = await apiFetch('/api/saves', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, state })
@@ -1016,7 +1047,7 @@ function bindEvents() {
       const entries = Object.values(savesMap || {});
       if (hasBackend) {
         for (const doc of entries) {
-          await fetch('/api/saves', {
+          await apiFetch('/api/saves', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: doc.id, name: doc.name, state: doc.state })
@@ -1065,6 +1096,44 @@ function bindEvents() {
 
   $('providerSelect').addEventListener('change', toggleProviderFields);
 
+  $('copyPhoneLinkBtn').addEventListener('click', async () => {
+    try {
+      let url = '';
+      if (settings.apiKey) {
+        url = `https://voiddev18.github.io/storyroom-rp/#groq=${encodeURIComponent(settings.apiKey)}`;
+      } else if (hasBackend) {
+        const res = await apiFetch('/api/local-phone-link');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        url = data.url;
+      }
+      if (!url) throw new Error('Enter a Groq key first');
+      await copyText(url);
+      showToast('Copied one-tap phone link! Open it once on your phone.');
+    } catch (err) {
+      showToast(`Could not build link: ${err.message}`);
+    }
+  });
+
+  $('unlockPasscodeBtn').addEventListener('click', async () => {
+    settings.passcode = $('passcodeInput').value.trim();
+    saveSettings();
+    const ok = await initHealth();
+    if (!ok) {
+      showToast('Wrong access code');
+    } else {
+      closeModal('passcodeModal');
+      showToast('Unlocked!');
+    }
+  });
+
+  $('passcodeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('unlockPasscodeBtn').click();
+    }
+  });
+
   $('saveSettingsBtn').addEventListener('click', () => {
     const provider = $('providerSelect').value;
     settings.provider = provider;
@@ -1088,12 +1157,17 @@ function bindEvents() {
 }
 
 async function initHealth() {
+  let unlocked = true;
   try {
-    const res = await fetch('/api/health');
+    const res = await apiFetch('/api/health');
     if (res.ok) {
       const data = await res.json();
       hasBackend = Boolean(data.ok);
       hasEnvGroqKey = Boolean(data.hasEnvGroqKey);
+      if (data.requiresPasscode && !data.passcodeValid) {
+        unlocked = false;
+        openModal('passcodeModal');
+      }
       if (hasEnvGroqKey && settings.provider === 'offline') {
         settings.provider = 'groq';
         settings.model = settings.model || 'openai/gpt-oss-120b';
@@ -1105,9 +1179,9 @@ async function initHealth() {
     hasEnvGroqKey = false;
   }
 
-  if (hasBackend) {
+  if (hasBackend && unlocked) {
     try {
-      const mRes = await fetch('/api/models');
+      const mRes = await apiFetch('/api/models');
       const mData = await mRes.json();
       if (Array.isArray(mData.models) && mData.models.length > 0) {
         const sel = $('groqModelSelect');
@@ -1129,8 +1203,10 @@ async function initHealth() {
   }
 
   updateEngineBadge();
+  return unlocked;
 }
 
+importHashCredentials();
 bindEvents();
 renderAll();
 initHealth();
