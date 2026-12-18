@@ -15,7 +15,7 @@
   <div class="app-shell hidden" id="appShell">
     <header class="topbar">
       <div class="topbar-left">
-        <button class="btn secondary mobile-only compact-top-btn" id="mobileCastBtn" type="button" title="View protagonist, scene &amp; cast">Cast</button>
+        <button class="btn secondary mobile-only pill-top-btn" id="mobileCastBtn" type="button" title="View protagonist, inventory &amp; cast"><span>Cast</span><span class="cast-live-dot hidden" id="castLiveDot"></span></button>
         <div class="story-title-wrap">
           <div class="story-title-line" id="storyTitleLine">Loading...</div>
           <div class="world-meta" id="storyMetaLine">Turn 1</div>
@@ -28,10 +28,10 @@
           <span id="engineStatusText">Connecting...</span>
         </button>
 
-        <button class="btn secondary compact-top-btn" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
+        <button class="btn secondary pill-top-btn" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
 
         <div class="menu-wrap">
-          <button class="btn secondary hamburger-btn" id="menuToggleBtn" type="button" aria-label="Menu" aria-expanded="false">
+          <button class="btn secondary hamburger-btn circle-icon-btn" id="menuToggleBtn" type="button" aria-label="Menu" aria-expanded="false">
             <span class="hamburger-lines" aria-hidden="true">
               <span></span><span></span><span></span>
             </span>
@@ -69,37 +69,62 @@
           <span>Character &amp; Cast</span>
           <button class="icon-close" id="closeLeftDrawerBtn" type="button" aria-label="Close cast">&times;</button>
         </div>
-        <section class="card">
-          <div class="card-head">
-            <h2 id="proNameHeader">Protagonist</h2>
-            <span class="tag" id="proAgeTag">Age 21</span>
-          </div>
-          <p class="muted-small" id="proLookText"></p>
-          <div class="trait-pill" id="proTraitsText"></div>
-          <div class="pro-stats-wrap" id="proStatsWrap"></div>
 
-          <div class="scene-box">
-            <div class="scene-row">
-              <span class="scene-label">Scene</span>
-              <span class="scene-val" id="sceneLocation"></span>
-            </div>
-            <div class="scene-row">
-              <span class="scene-label">When</span>
-              <span class="scene-val" id="sceneTime"></span>
-            </div>
-            <div class="scene-row">
-              <span class="scene-label">Vibe</span>
-              <span class="scene-val" id="sceneAtmos"></span>
+        <section class="card collapsible-card" id="myInfoCard">
+          <button type="button" class="card-collapse-head" data-collapse="myInfo" aria-expanded="true">
+            <span class="collapse-title-wrap">
+              <span class="collapse-title">My Information</span>
+              <span class="tag" id="proNameHeader">Protagonist</span>
+              <span class="muted-small" id="proAgeTag">Age 21</span>
+            </span>
+            <span class="collapse-chevron" aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="collapsible-body" id="myInfoBody">
+            <p class="muted-small" id="proLookText"></p>
+            <div class="trait-pill" id="proTraitsText"></div>
+            <div class="pro-stats-wrap" id="proStatsWrap"></div>
+
+            <div class="scene-box">
+              <div class="scene-row">
+                <span class="scene-label">Scene</span>
+                <span class="scene-val" id="sceneLocation"></span>
+              </div>
+              <div class="scene-row">
+                <span class="scene-label">When</span>
+                <span class="scene-val" id="sceneTime"></span>
+              </div>
+              <div class="scene-row">
+                <span class="scene-label">Vibe</span>
+                <span class="scene-val" id="sceneAtmos"></span>
+              </div>
             </div>
           </div>
         </section>
 
-        <section class="card cast-card">
-          <div class="card-head">
-            <h2>People &amp; Dynamics</h2>
-            <span class="muted-small" id="castCountTag"></span>
+        <section class="card cast-card collapsible-card" id="castCard">
+          <button type="button" class="card-collapse-head" data-collapse="cast" aria-expanded="true">
+            <span class="collapse-title-wrap">
+              <span class="collapse-title">People &amp; Dynamics</span>
+              <span class="muted-small" id="castCountTag"></span>
+            </span>
+            <span class="collapse-chevron" aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="collapsible-body cast-list-wrap" id="castBody">
+            <div class="cast-list" id="castList"></div>
           </div>
-          <div class="cast-list" id="castList"></div>
+        </section>
+
+        <section class="card collapsible-card" id="inventoryCard">
+          <button type="button" class="card-collapse-head" data-collapse="inventory" aria-expanded="true">
+            <span class="collapse-title-wrap">
+              <span class="collapse-title">Inventory</span>
+              <span class="muted-small" id="invCountTag"></span>
+            </span>
+            <span class="collapse-chevron" aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="collapsible-body" id="inventoryBody">
+            <div class="inventory-list" id="inventoryList"></div>
+          </div>
         </section>
       </aside>
 

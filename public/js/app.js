@@ -48,7 +48,8 @@ function loadSettings() {
     gistId: '',
     passcode: '',
     lengthMode: 'standard',
-    fontSize: 'md'
+    fontSize: 'md',
+    collapsedSections: { myInfo: false, cast: false, inventory: false }
   };
 }
 
@@ -424,7 +425,13 @@ function renderLeftPanel() {
   let hasRecentCastShift = Boolean(
     pro.lastStatDelta &&
       pro.lastStatDelta.turn === state.turn &&
-      (pro.lastStatDelta.health || pro.lastStatDelta.mood || pro.lastStatDelta.energy || pro.lastStatDelta.social || pro.lastStatDelta.money)
+      (pro.lastStatDelta.health ||
+        pro.lastStatDelta.mood ||
+        pro.lastStatDelta.energy ||
+        pro.lastStatDelta.social ||
+        pro.lastStatDelta.money ||
+        pro.lastStatDelta.inventoryAdded?.length ||
+        pro.lastStatDelta.inventoryRemoved?.length)
   );
   for (const person of state.cast) {
     const color = getCastColor(state, person.id, person.name);
@@ -486,7 +493,58 @@ function renderLeftPanel() {
   const castBtn = $('mobileCastBtn');
   if (castBtn) {
     castBtn.classList.toggle('has-rel-update', hasRecentCastShift);
-    castBtn.textContent = hasRecentCastShift ? 'Cast •' : 'Cast';
+    const liveDot = $('castLiveDot');
+    if (liveDot) liveDot.classList.toggle('hidden', !hasRecentCastShift);
+  }
+
+  const inv = Array.isArray(state.protagonist?.inventory) ? state.protagonist.inventory : [];
+  const addedInv = new Set(
+    (pro.lastStatDelta?.turn === state.turn && Array.isArray(pro.lastStatDelta?.inventoryAdded)
+      ? pro.lastStatDelta.inventoryAdded
+      : []
+    ).map((x) => x.toLowerCase())
+  );
+  if ($('invCountTag')) $('invCountTag').textContent = `${inv.length} item${inv.length === 1 ? '' : 's'}`;
+  const invList = $('inventoryList');
+  if (invList) {
+    invList.innerHTML = '';
+    if (!inv.length) {
+      invList.innerHTML = '<div class="muted-small">Nothing carried right now.</div>';
+    } else {
+      for (const item of inv) {
+        const isNew = addedInv.has(String(item).toLowerCase());
+        const row = document.createElement('div');
+        row.className = `inventory-item${isNew ? ' is-new' : ''}`;
+        const label = document.createElement('span');
+        label.textContent = item;
+        row.appendChild(label);
+        if (isNew) {
+          const badge = document.createElement('span');
+          badge.className = 'inventory-new-badge';
+          badge.textContent = 'New';
+          row.appendChild(badge);
+        }
+        invList.appendChild(row);
+      }
+    }
+  }
+  applyCollapsedSections();
+}
+
+function applyCollapsedSections() {
+  const col = settings.collapsedSections || {};
+  const map = {
+    myInfo: 'myInfoCard',
+    cast: 'castCard',
+    inventory: 'inventoryCard'
+  };
+  for (const [key, cardId] of Object.entries(map)) {
+    const card = $(cardId);
+    if (!card) continue;
+    const isCollapsed = Boolean(col[key]);
+    card.classList.toggle('collapsed', isCollapsed);
+    const btn = card.querySelector('.card-collapse-head');
+    if (btn) btn.setAttribute('aria-expanded', String(!isCollapsed));
   }
 }
 
@@ -529,6 +587,8 @@ function buildRelChangeEl(deltaEvents) {
         valSpan.className = 'rel-delta pos';
         valSpan.textContent = ev.text;
         chip.appendChild(valSpan);
+      } else if (ev.positive || ev.negative) {
+        statName.className = `rel-delta ${ev.positive ? 'pos' : 'neg'}`;
       } else if (ev.delta) {
         const valSpan = document.createElement('span');
         valSpan.className = `rel-delta ${ev.delta > 0 ? 'pos' : 'neg'}`;
@@ -1648,6 +1708,19 @@ function bindEvents() {
 
   $('closeLeftDrawerBtn').addEventListener('click', () => {
     $('workspace').classList.remove('cast-open');
+  });
+
+  document.querySelectorAll('.card-collapse-head').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.collapse;
+      if (!key) return;
+      if (!settings.collapsedSections || typeof settings.collapsedSections !== 'object') {
+        settings.collapsedSections = { myInfo: false, cast: false, inventory: false };
+      }
+      settings.collapsedSections[key] = !settings.collapsedSections[key];
+      saveSettings();
+      applyCollapsedSections();
+    });
   });
 
   // Hamburger dropdown

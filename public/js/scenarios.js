@@ -25,7 +25,8 @@ export const PRESET_SCENARIOS = [
         money: 38,
         status: 'Working-class · Scholarship',
         extras: [{ name: 'GPA', value: '4.0' }]
-      }
+      },
+      inventory: ['Worn gray cardigan', 'Canvas bookbag', 'Underlined AP Lit novel']
     },
     scene: {
       location: 'Oakridge Prep — Third-Floor Humanities Hallway',
@@ -119,7 +120,8 @@ START: An ordinary morning outside class before the first bell rings.`,
         money: 420,
         status: 'Grad Stipend · Respected',
         extras: [{ name: 'Standing', value: 'Honors TA' }]
-      }
+      },
+      inventory: ['Yellow legal pad', 'Brass office key', 'Syllabus packet']
     },
     scene: {
       location: 'Alder Hall — Lecture Room 204',
@@ -213,7 +215,8 @@ BEGINNING: Begin right as Paige walks into Lecture Room 204 for her first sessio
         money: 640,
         status: 'Hourly Barista · Independent',
         extras: [{ name: 'Fitness', value: '88%' }]
-      }
+      },
+      inventory: ['Canvas shop apron', 'Gym duffle bag', 'Apartment keys']
     },
     scene: {
       location: 'Press & Pulp — Corner Counter on 9th Ave',

@@ -113,9 +113,34 @@ html, body {
   flex-shrink: 0;
 }
 
-.compact-top-btn {
-  padding: 6px 10px !important;
+.pill-top-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 999px !important;
+  padding: 0 12px !important;
+  height: 34px;
   font-size: 12.5px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0;
+}
+
+.circle-icon-btn {
+  width: 34px !important;
+  height: 34px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  flex-shrink: 0;
+}
+
+.cast-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 6px rgba(74, 222, 128, 0.8);
+  flex-shrink: 0;
 }
 
 /* BUTTONS & PILLS */
@@ -326,7 +351,89 @@ html, body {
 }
 
 .left-panel {
-  overflow: hidden;
+  overflow-y: auto;
+}
+
+.collapsible-card {
+  flex-shrink: 0;
+}
+
+.card-collapse-head {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.collapse-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.collapse-title {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.collapse-chevron {
+  color: var(--muted);
+  font-size: 13px;
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+
+.collapsible-card.collapsed .collapse-chevron {
+  transform: rotate(-90deg);
+}
+
+.collapsible-body {
+  margin-top: 9px;
+}
+
+.collapsible-card.collapsed .collapsible-body {
+  display: none;
+}
+
+.inventory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inventory-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.inventory-item.is-new {
+  border-color: rgba(74, 222, 128, 0.5);
+  background: rgba(74, 222, 128, 0.07);
+}
+
+.inventory-new-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #4ade80;
+  text-transform: uppercase;
 }
 
 .right-panel {
@@ -645,7 +752,7 @@ html, body {
   box-shadow: 0 0 0 1px rgba(115, 218, 202, 0.35), 0 4px 14px rgba(115, 218, 202, 0.08);
 }
 
-.compact-top-btn.has-rel-update {
+.pill-top-btn.has-rel-update {
   border-color: rgba(74, 222, 128, 0.65) !important;
   color: #b9f6ca !important;
   box-shadow: 0 0 10px rgba(74, 222, 128, 0.22);
@@ -1363,10 +1470,18 @@ input:focus, textarea:focus, select:focus {
 
   .topbar-actions .btn,
   .topbar-actions .pill-btn,
-  .topbar-left .compact-top-btn {
-    padding: 5px 9px !important;
-    font-size: 12px !important;
+  .topbar-left .pill-top-btn {
     min-height: 34px;
+    height: 34px;
+    font-size: 12px !important;
+  }
+
+  .topbar-actions .pill-btn {
+    padding: 0 10px !important;
+  }
+
+  .pill-top-btn {
+    padding: 0 10px !important;
   }
 
   .engine-pill {

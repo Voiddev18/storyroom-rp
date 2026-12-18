@@ -117,6 +117,11 @@ export function ensureProtagonistStats(state) {
     if (!s.status) s.status = 'Ordinary';
     if (!Array.isArray(s.extras)) s.extras = [];
   }
+  if (!Array.isArray(state.protagonist.inventory)) {
+    state.protagonist.inventory = state.scenarioId === 'bailey_inheritance'
+      ? ['Worn gray cardigan', 'Canvas bookbag', 'Underlined AP Lit novel']
+      : ['Keys', 'Wallet'];
+  }
   if (Array.isArray(state.cast)) {
     for (const c of state.cast) {
       if (c.met === undefined) {
@@ -154,7 +159,8 @@ export function buildStateFromTemplate(template) {
         money: Number(proStats.money ?? 120),
         status: proStats.status || 'Ordinary',
         extras: Array.isArray(proStats.extras) ? proStats.extras.map((e) => ({ ...e })) : []
-      }
+      },
+      inventory: Array.isArray(pro.inventory) ? pro.inventory.map((i) => String(i)) : []
     },
     scene: {
       location: sc.location || 'Neighborhood Cafe',
@@ -456,6 +462,34 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
         }
       }
     }
+    if (!Array.isArray(state.protagonist.inventory)) state.protagonist.inventory = [];
+    const inv = state.protagonist.inventory;
+    const invAdded = [];
+    const invRemoved = [];
+    const toAdd = Array.isArray(p.inventoryAdd) ? p.inventoryAdd : p.inventoryAdd ? [p.inventoryAdd] : [];
+    for (const rawItem of toAdd) {
+      const item = String(rawItem || '').trim().slice(0, 60);
+      if (!item) continue;
+      if (!inv.some((x) => x.toLowerCase() === item.toLowerCase())) {
+        inv.push(item);
+        if (inv.length > 24) inv.shift();
+        invAdded.push(item);
+        deltaEvents.push({ type: 'player', stat: `+ ${item}`, positive: true });
+      }
+    }
+    const toRemove = Array.isArray(p.inventoryRemove) ? p.inventoryRemove : p.inventoryRemove ? [p.inventoryRemove] : [];
+    for (const rawItem of toRemove) {
+      const item = String(rawItem || '').trim().toLowerCase();
+      if (!item) continue;
+      const idx = inv.findIndex((x) => x.toLowerCase() === item);
+      if (idx >= 0) {
+        const [removed] = inv.splice(idx, 1);
+        invRemoved.push(removed);
+        deltaEvents.push({ type: 'player', stat: `- ${removed}`, negative: true });
+      }
+    }
+    pDelta.inventoryAdded = invAdded;
+    pDelta.inventoryRemoved = invRemoved;
     state.protagonist.lastStatDelta = pDelta;
   }
 
