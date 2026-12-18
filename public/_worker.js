@@ -129,16 +129,17 @@ async function handleImageProxy(url, env) {
   const prompt = (url.searchParams.get('prompt') || '').trim();
   if (!prompt) return jsonResponse({ error: 'prompt query parameter is required' }, 400);
 
+  const mode = (url.searchParams.get('mode') || 'hd').toLowerCase();
   const quality = (url.searchParams.get('quality') || 'hd').toLowerCase();
   const width = clampInt(url.searchParams.get('width'), 256, 1024, 1024);
   const height = clampInt(url.searchParams.get('height'), 256, 1024, 680);
   const seed = clampInt(url.searchParams.get('seed'), 1, 9_999_999, Math.floor(Math.random() * 9_000_000) + 1);
   const styled = `${prompt}, candid realistic photograph, natural lighting, sharp focus, high detail`;
 
-  // 1. Prefer Cloudflare Workers AI:
+  // 1. Prefer Cloudflare Workers AI when mode !== 'quick':
   //    - 'ultra' uses FLUX.2 Klein 9B (~7/day free on 10k Neurons)
   //    - 'hd' (default) uses FLUX.2 Klein 4B (~95-125/day free) -> FLUX.1 Schnell (~130/day)
-  if (env?.AI) {
+  if (mode !== 'quick' && env?.AI) {
     const flux2Model = quality === 'ultra'
       ? '@cf/black-forest-labs/flux-2-klein-9b'
       : '@cf/black-forest-labs/flux-2-klein-4b';
@@ -175,7 +176,7 @@ async function handleImageProxy(url, env) {
     }
   }
 
-  // 2. Fallback to Pollinations if Workers AI quota is exhausted or unavailable
+  // 2. Quick mode or fallback to Pollinations when Workers AI quota is exhausted
   const upstreamUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(styled)}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
 
   let upstream = await fetch(upstreamUrl, { headers: { 'User-Agent': 'StoryroomRP/1.0' } });
@@ -184,9 +185,12 @@ async function handleImageProxy(url, env) {
     upstream = await fetch(upstreamUrl, { headers: { 'User-Agent': 'StoryroomRP/1.0' } });
   }
   if (!upstream.ok) {
+    if (upstream.status === 429 || upstream.status === 402 || upstream.status === 503) {
+      return jsonResponse({ error: 'Quick image service is on ~45s cooldown — try again in a moment.' }, 429);
+    }
     const errBody = await upstream.json().catch(() => null);
     const errMsg = errBody?.error?.message || `Image generator returned HTTP ${upstream.status}`;
-    return jsonResponse({ error: errMsg }, upstream.status === 402 ? 429 : 502);
+    return jsonResponse({ error: errMsg }, 502);
   }
 
   const contentType = upstream.headers.get('content-type') || 'image/jpeg';
@@ -195,7 +199,7 @@ async function handleImageProxy(url, env) {
     headers: {
       'Content-Type': contentType,
       'Cache-Control': 'public, max-age=3600',
-      'X-Image-Model': 'pollinations-fallback'
+      'X-Image-Model': mode === 'quick' ? 'pollinations-quick' : 'pollinations-fallback'
     }
   });
 }

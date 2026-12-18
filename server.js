@@ -152,10 +152,12 @@ async function handleImageProxy(req, res, requestUrl) {
       });
     }
     if (!upstream.ok) {
+      if (upstream.status === 429 || upstream.status === 402 || upstream.status === 503) {
+        return sendJson(res, 429, { error: 'Quick image service is on ~45s cooldown — try again in a moment.' });
+      }
       const errBody = await upstream.json().catch(() => null);
       const errMsg = errBody?.error?.message || `Image generator returned HTTP ${upstream.status}`;
-      const status = upstream.status === 402 ? 429 : 502;
-      return sendJson(res, status, { error: errMsg });
+      return sendJson(res, 502, { error: errMsg });
     }
     const contentType = upstream.headers.get('content-type') || 'image/jpeg';
     if (!contentType.startsWith('image/')) {
@@ -165,7 +167,8 @@ async function handleImageProxy(req, res, requestUrl) {
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': buf.length,
-      'Cache-Control': 'public, max-age=3600'
+      'Cache-Control': 'public, max-age=3600',
+      'X-Image-Model': 'pollinations-quick'
     });
     res.end(buf);
   } catch (err) {

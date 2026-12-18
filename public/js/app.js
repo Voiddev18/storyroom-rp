@@ -13,6 +13,7 @@ import {
   applyStateChanges,
   buildImageUrl,
   buildStateFromTemplate,
+  cleanMessagesForStorage,
   createNewStoryState,
   createOfflineIdeaFallback,
   enforceImageCap,
@@ -104,6 +105,7 @@ let runtimeName = 'unknown';
 let activeDevTab = 'overview';
 let activeSavesTab = 'active';
 let activeCloudStoryId = '';
+let editingMsgId = null;
 let savesStorageMeta = { totalBytes: 0, limitBytes: 1024 * 1024 * 1024, percent: 0, count: 0 };
 const devApiLogs = [];
 
@@ -303,7 +305,7 @@ async function persistStorySlot(targetState, { isActive = false, status = 'activ
   enforceImageCap(targetState, MAX_IMAGES_PER_STORY);
   const copy = structuredClone(targetState);
   copy.undoSnapshot = null;
-  copy.messages = stripErrorMessages(copy.messages);
+  copy.messages = cleanMessagesForStorage(copy.messages);
   const saveName = customName || copy.title || 'Story';
 
   if (hasCloudSaves) {
@@ -720,9 +722,76 @@ function buildRelChangeEl(deltaEvents) {
   return strip;
 }
 
+function makePreStateSnapshot(st) {
+  return {
+    turn: st.turn,
+    scene: structuredClone(st.scene),
+    protagonist: structuredClone(st.protagonist),
+    cast: structuredClone(st.cast),
+    threads: structuredClone(st.threads),
+    recentFacts: structuredClone(st.recentFacts),
+    options: structuredClone(st.options)
+  };
+}
+
+function rewindToUserTurn(userMsgIndex) {
+  const msg = state.messages?.[userMsgIndex];
+  if (!msg || msg.role !== 'user') return false;
+  const lastUserIdx = state.messages.map((m) => m.role).lastIndexOf('user');
+  const snap = msg.preState || (userMsgIndex === lastUserIdx ? state.undoSnapshot : null);
+  if (!snap) {
+    showToast('Can only edit or reroll recent turns');
+    return false;
+  }
+  const cloned = structuredClone(snap);
+  state.turn = cloned.turn;
+  state.scene = cloned.scene;
+  state.protagonist = cloned.protagonist;
+  state.cast = cloned.cast;
+  state.threads = cloned.threads;
+  state.recentFacts = cloned.recentFacts;
+  state.options = cloned.options;
+  state.messages = state.messages.slice(0, userMsgIndex);
+  state.undoSnapshot = null;
+  return true;
+}
+
+function chooseImageMode() {
+  return new Promise((resolve) => {
+    const modal = $('imageModeModal');
+    const quickBtn = $('imgModeQuickBtn');
+    const hdBtn = $('imgModeHdBtn');
+    const closeBtn = $('imageModeCloseBtn');
+    modal.classList.remove('hidden');
+
+    const cleanup = (choice) => {
+      modal.classList.add('hidden');
+      quickBtn.removeEventListener('click', onQuick);
+      hdBtn.removeEventListener('click', onHd);
+      closeBtn.removeEventListener('click', onCancel);
+      resolve(choice);
+    };
+    const onQuick = () => cleanup('quick');
+    const onHd = () => cleanup('hd');
+    const onCancel = () => cleanup(null);
+    quickBtn.addEventListener('click', onQuick);
+    hdBtn.addEventListener('click', onHd);
+    closeBtn.addEventListener('click', onCancel);
+  });
+}
+
+function buildQuickScenePrompt() {
+  const pro = state.protagonist || {};
+  const sc = state.scene || {};
+  const adultTerm = Number(pro.age || 21) >= 25 ? 'young adult' : 'college-age young adult';
+  return `super attractive ${adultTerm} (${pro.look || 'casual modern outfit'}), ${sc.location || 'modern interior'}, ${sc.atmosphere || 'natural light'}, candid realistic photo`;
+}
+
 function renderFeed() {
   const feed = $('storyFeed');
   feed.innerHTML = '';
+
+  const lastUserIndex = state.messages.map((m) => m.role).lastIndexOf('user');
 
   state.messages.forEach((msg, index) => {
     const box = document.createElement('article');
@@ -740,6 +809,41 @@ function renderFeed() {
     tag.textContent = (msg.isImageOnly ? 'Image' : `Beat ${index + 1}`) + crLabel;
     head.append(author, tag);
     box.appendChild(head);
+
+    if (msg.role === 'user' && editingMsgId === msg.id) {
+      const wrap = document.createElement('div');
+      wrap.className = 'inline-edit-wrap';
+      const ta = document.createElement('textarea');
+      ta.className = 'inline-edit-box';
+      ta.value = msg.text || '';
+      const actions = document.createElement('div');
+      actions.className = 'inline-edit-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn secondary compact-btn';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => {
+        editingMsgId = null;
+        renderFeed();
+      });
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn primary compact-btn';
+      saveBtn.textContent = 'Save & Resend';
+      saveBtn.addEventListener('click', () => {
+        const nextText = ta.value.trim();
+        if (!nextText) return;
+        editingMsgId = null;
+        if (!rewindToUserTurn(index)) return;
+        renderAll(false);
+        submitPlayerTurn(nextText);
+      });
+      actions.append(cancelBtn, saveBtn);
+      wrap.append(ta, actions);
+      box.appendChild(wrap);
+      feed.appendChild(box);
+      return;
+    }
 
     if (Array.isArray(msg.blocks) && msg.blocks.length) {
       const flow = document.createElement('div');
@@ -825,8 +929,15 @@ function renderFeed() {
       rerollBtn.type = 'button';
       rerollBtn.className = 'mini-btn';
       rerollBtn.textContent = 'Reroll Image';
-      rerollBtn.addEventListener('click', () => attachImageToMessage(msg.id, msg.imagePrompt));
-      bar.append(cap, rerollBtn);
+      rerollBtn.addEventListener('click', () => attachImageToMessage(msg.id, msg.imagePrompt, msg.isTempImage ? 'quick' : 'hd'));
+      if (msg.isTempImage) {
+        const tempBadge = document.createElement('span');
+        tempBadge.className = 'msg-temp-badge';
+        tempBadge.textContent = 'Temp (not saved)';
+        bar.append(cap, tempBadge, rerollBtn);
+      } else {
+        bar.append(cap, rerollBtn);
+      }
       wrap.appendChild(bar);
       box.appendChild(wrap);
     } else if (msg.imagePruned && msg.imagePrompt) {
@@ -841,10 +952,37 @@ function renderFeed() {
       rerollBtn.type = 'button';
       rerollBtn.className = 'mini-btn';
       rerollBtn.textContent = 'Reroll Image';
-      rerollBtn.addEventListener('click', () => attachImageToMessage(msg.id, msg.imagePrompt));
+      rerollBtn.addEventListener('click', () => attachImageToMessage(msg.id, msg.imagePrompt, 'hd'));
       bar.append(cap, rerollBtn);
       wrap.appendChild(bar);
       box.appendChild(wrap);
+    } else if (msg.role === 'user') {
+      const canRewind = Boolean(msg.preState || (index === lastUserIndex && state.undoSnapshot));
+      if (canRewind && !busy) {
+        const actions = document.createElement('div');
+        actions.className = 'msg-footer-actions';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'mini-btn';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', () => {
+          editingMsgId = msg.id;
+          renderFeed();
+        });
+        const rerollTurnBtn = document.createElement('button');
+        rerollTurnBtn.type = 'button';
+        rerollTurnBtn.className = 'circle-mini-btn';
+        rerollTurnBtn.innerHTML = '&#8635;';
+        rerollTurnBtn.title = 'Reroll this turn for a different outcome';
+        rerollTurnBtn.addEventListener('click', () => {
+          const originalText = msg.text;
+          if (!rewindToUserTurn(index)) return;
+          renderAll(false);
+          submitPlayerTurn(originalText);
+        });
+        actions.append(editBtn, rerollTurnBtn);
+        box.appendChild(actions);
+      }
     } else if (isErrMsg) {
       const actions = document.createElement('div');
       actions.className = 'msg-footer-actions';
@@ -878,8 +1016,14 @@ function renderFeed() {
       visBtn.type = 'button';
       visBtn.className = 'mini-btn';
       visBtn.textContent = 'Generate Image';
-      visBtn.addEventListener('click', () => {
-        generateAiPromptThenImage(msg.id, index);
+      visBtn.addEventListener('click', async () => {
+        const mode = await chooseImageMode();
+        if (!mode) return;
+        if (mode === 'quick') {
+          await generateQuickSceneImage(msg.id);
+        } else {
+          await generateAiPromptThenImage(msg.id, index);
+        }
       });
       actions.appendChild(visBtn);
       box.appendChild(actions);
@@ -947,7 +1091,8 @@ function renderPresetsModal() {
 
 async function draftSceneImagePrompt(customHint = '', upToIndex = null) {
   const sliceMsgs = upToIndex !== null ? state.messages.slice(0, upToIndex + 1) : state.messages;
-  const fallback = `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, candid realistic photograph`;
+  const pro = state.protagonist || {};
+  const fallback = `super attractive young adult (${pro.look || 'casual modern outfit'}), ${state.scene.location}, ${state.scene.atmosphere}, candid realistic photograph`;
 
   if (settings.provider === 'offline' || !hasBackend) {
     return { prompt: customHint ? `${customHint}, ${fallback}` : fallback, usage: null };
@@ -961,7 +1106,7 @@ async function draftSceneImagePrompt(customHint = '', upToIndex = null) {
         gameState: state,
         recentMessages: sliceMsgs.filter((m) => !m.id?.startsWith('err_') && !m.isImageOnly).slice(-4),
         customHint,
-        llm: getActiveLlmConfig()
+        llm: getBrainstormLlmConfig()
       })
     });
     const data = await res.json().catch(() => ({}));
@@ -974,6 +1119,10 @@ async function draftSceneImagePrompt(customHint = '', upToIndex = null) {
   return { prompt: customHint ? `${customHint}, ${fallback}` : fallback, usage: null };
 }
 
+async function generateQuickSceneImage(msgId) {
+  await attachImageToMessage(msgId, buildQuickScenePrompt(), 'quick');
+}
+
 async function generateAiPromptThenImage(msgId, msgIndex = null, customHint = '') {
   const target = state.messages.find((m) => m.id === msgId);
   if (!target) return;
@@ -984,10 +1133,10 @@ async function generateAiPromptThenImage(msgId, msgIndex = null, customHint = ''
   const drafted = await draftSceneImagePrompt(customHint, msgIndex);
   target.draftingPrompt = false;
   if (drafted.usage) target.imagePromptUsage = drafted.usage;
-  await attachImageToMessage(msgId, drafted.prompt);
+  await attachImageToMessage(msgId, drafted.prompt, 'hd');
 }
 
-async function attachImageToMessage(msgId, promptText) {
+async function attachImageToMessage(msgId, promptText, mode = 'hd') {
   const cleanPrompt = String(promptText || '').trim();
   if (!cleanPrompt) return;
   const target = state.messages.find((m) => m.id === msgId);
@@ -998,7 +1147,7 @@ async function attachImageToMessage(msgId, promptText) {
   renderFeed();
 
   const quality = settings.imageQuality || 'hd';
-  const url = hasBackend ? buildImageUrl(cleanPrompt, null, quality) : buildDirectPollinationsUrl(cleanPrompt);
+  const url = hasBackend ? buildImageUrl(cleanPrompt, null, quality, mode) : buildDirectPollinationsUrl(cleanPrompt);
   try {
     const res = await (hasBackend ? apiFetch(url) : fetch(url));
     if (!res.ok) {
@@ -1006,17 +1155,26 @@ async function attachImageToMessage(msgId, promptText) {
       const msg = err?.error?.message || err?.error || `HTTP ${res.status}`;
       throw new Error(msg);
     }
+    const imgModel = res.headers.get('X-Image-Model') || '';
+    const isTemp = mode === 'quick' || imgModel.includes('pollinations');
     const blob = await res.blob();
     const dataUrl = await blobToDataUrl(blob);
     target.imageUrl = dataUrl;
+    target.isTempImage = isTemp;
     target.imagePruned = false;
     target.imageLoading = false;
-    const pruned = enforceImageCap(state, MAX_IMAGES_PER_STORY);
-    state.updatedAt = Date.now();
-    renderFeed();
-    saveStoryState(state);
-    scheduleAutosave();
-    showToast(pruned ? `Image added (oldest rotated out at ${MAX_IMAGES_PER_STORY}-img cap)` : 'Image added to chat');
+
+    if (isTemp) {
+      renderFeed();
+      showToast(imgModel === 'pollinations-fallback' ? 'Used backup image service (temp in chat)' : 'Quick temp image added (not saved)');
+    } else {
+      const pruned = enforceImageCap(state, MAX_IMAGES_PER_STORY);
+      state.updatedAt = Date.now();
+      renderFeed();
+      saveStoryState(state);
+      scheduleAutosave();
+      showToast(pruned ? `Image saved (oldest rotated out at ${MAX_IMAGES_PER_STORY}-img cap)` : 'HD image saved in story');
+    }
   } catch (err) {
     target.imageLoading = false;
     renderFeed();
@@ -1097,11 +1255,13 @@ async function submitPlayerTurn(rawInput) {
   }
 
   const userMsgId = `u_${Date.now().toString(36)}`;
+  const preState = makePreStateSnapshot(state);
   state.undoSnapshot = snapshotForUndo(state);
   state.messages.push({
     id: userMsgId,
     role: 'user',
     text: resolvedInput,
+    preState,
     timestamp: Date.now()
   });
   $('playerInput').value = '';

@@ -205,6 +205,100 @@ html, body {
   gap: 6px;
 }
 
+.circle-mini-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.circle-mini-btn:hover {
+  background: var(--card-2);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.inline-edit-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inline-edit-box {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.inline-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.image-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.image-mode-btn {
+  text-align: left;
+  width: 100%;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 11px 13px;
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.image-mode-btn:hover {
+  background: var(--card-2);
+  border-color: var(--blue);
+}
+
+.image-mode-btn.is-hd {
+  border-color: rgba(224, 159, 90, 0.45);
+}
+
+.image-mode-btn.is-hd:hover {
+  border-color: var(--accent);
+}
+
+.image-mode-title {
+  font-weight: 650;
+  font-size: 13.5px;
+  margin-bottom: 3px;
+}
+
+.image-mode-sub {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.msg-temp-badge {
+  font-size: 10.5px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  padding: 1px 7px;
+  flex-shrink: 0;
+}
+
 .btn.secondary {
   background: var(--card);
 }

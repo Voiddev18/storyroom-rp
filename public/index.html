@@ -404,6 +404,26 @@
     </div>
   </div>
 
+  <!-- IMAGE MODE CHOOSER MODAL -->
+  <div class="modal-backdrop hidden" id="imageModeModal" style="z-index:54;">
+    <div class="modal-card confirm-modal-card">
+      <div class="modal-head">
+        <h2>Generate Scene Image</h2>
+        <button class="icon-close" id="imageModeCloseBtn" type="button">&times;</button>
+      </div>
+      <div class="image-mode-list">
+        <button type="button" class="image-mode-btn" id="imgModeQuickBtn">
+          <div class="image-mode-title">Quick · Temp (Not Saved)</div>
+          <div class="image-mode-sub">Short general-scene prompt via free backup service (~45s cooldown, 0 credits).</div>
+        </button>
+        <button type="button" class="image-mode-btn is-hd" id="imgModeHdBtn">
+          <div class="image-mode-title">HD · Save in Story</div>
+          <div class="image-mode-sub">Detailed scene prompt + FLUX.2 image kept in chat (10-image cap; auto-fallback if out of quota).</div>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- CONFIRMATION MODAL -->
   <div class="modal-backdrop hidden" id="confirmModal" style="z-index:55;">
     <div class="modal-card confirm-modal-card">

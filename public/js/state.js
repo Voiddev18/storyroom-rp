@@ -93,11 +93,11 @@ function uid(prefix = 'm') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export function buildImageUrl(prompt, seed = null, quality = 'hd') {
+export function buildImageUrl(prompt, seed = null, quality = 'hd', mode = 'hd') {
   const clean = String(prompt || '').trim();
   if (!clean) return '';
   const s = seed || Math.floor(Math.random() * 9_000_000) + 1;
-  return `/api/image?prompt=${encodeURIComponent(clean)}&width=1024&height=680&quality=${encodeURIComponent(quality)}&seed=${s}`;
+  return `/api/image?prompt=${encodeURIComponent(clean)}&width=1024&height=680&quality=${encodeURIComponent(quality)}&mode=${encodeURIComponent(mode)}&seed=${s}`;
 }
 
 export function ensureProtagonistStats(state) {
@@ -152,7 +152,7 @@ export function ensureStoryId(state) {
 
 export function enforceImageCap(state, maxImages = MAX_IMAGES_PER_STORY) {
   if (!Array.isArray(state?.messages)) return 0;
-  const withImg = state.messages.filter((m) => m && m.imageUrl);
+  const withImg = state.messages.filter((m) => m && m.imageUrl && !m.isTempImage);
   const excess = withImg.length - maxImages;
   if (excess <= 0) return 0;
   for (let i = 0; i < excess; i += 1) {
@@ -329,20 +329,42 @@ export function loadSavedState() {
   }
 }
 
+export function cleanMessagesForStorage(messages = []) {
+  const cleaned = stripErrorMessages(messages).map((m) => {
+    const out = { ...m };
+    if (out.isTempImage) {
+      out.imageUrl = '';
+      delete out.isTempImage;
+    }
+    return out;
+  });
+  // Keep preState only on the 6 most recent user turns to keep saved JSON compact
+  let userSeen = 0;
+  for (let i = cleaned.length - 1; i >= 0; i -= 1) {
+    if (cleaned[i].role === 'user') {
+      userSeen += 1;
+      if (userSeen > 6 && cleaned[i].preState) {
+        delete cleaned[i].preState;
+      }
+    }
+  }
+  return cleaned;
+}
+
 export function saveStoryState(state) {
   try {
     ensureStoryId(state);
     enforceImageCap(state, MAX_IMAGES_PER_STORY);
     const copy = structuredClone(state);
     copy.undoSnapshot = null;
-    copy.messages = stripErrorMessages(copy.messages);
+    copy.messages = cleanMessagesForStorage(copy.messages);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
   } catch {
     try {
       // Fallback if inline base64 images exceed localStorage ~5MB quota
       const slim = structuredClone(state);
       slim.undoSnapshot = null;
-      slim.messages = stripErrorMessages(slim.messages).map((m) => ({
+      slim.messages = cleanMessagesForStorage(slim.messages).map((m) => ({
         ...m,
         imageUrl: m.imageUrl && String(m.imageUrl).length > 4000 ? '' : m.imageUrl
       }));

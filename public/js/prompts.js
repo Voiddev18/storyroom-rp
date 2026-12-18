@@ -272,6 +272,7 @@ export function buildSceneImagePrompt(rpState, recentMessages = [], customHint =
     'Rules:',
     '- Strictly grounded contemporary realism (candid DSLR photography, natural lighting, sharp focus). No fantasy, no anime, no text overlays or watermarks.',
     '- Always use adult descriptors ("young woman" / "young man" / "college-age"), never minor terms.',
+    '- Always portray the protagonist as stunningly attractive, striking, and photogenic.',
     `- Reflect the protagonist\'s actual appearance (${pro.look || 'casual modern outfit'}), the exact location (${sc.location || 'modern interior'}, ${sc.timeOfDay || 'daytime'}, ${sc.atmosphere || 'natural'}), and who is present right now.`,
     '- Focus visually on the latest action, posture, framing, expression, and physical surroundings from the recent story beats below.',
     '',
