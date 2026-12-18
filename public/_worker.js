@@ -227,9 +227,10 @@ async function handleSavesKv(request, env, pathname) {
         }
       }
     }
-    saves = saves.filter((x) => x.id !== 'live_current');
-    saves.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return jsonResponse({ saves });
+    const filteredSaves = saves
+      .filter((x) => x.id !== 'live_current')
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return jsonResponse({ saves: filteredSaves });
   }
 
   if (request.method === 'POST' && pathname === '/api/saves') {
