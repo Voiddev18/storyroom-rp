@@ -135,11 +135,44 @@ export function ensureProtagonistStats(state) {
   return state.protagonist.stats;
 }
 
+export const MAX_IMAGES_PER_STORY = 10;
+
+export function ensureStoryId(state) {
+  if (!state) return '';
+  if (!state.storyId) {
+    const slug = String(state.title || state.scenarioId || 'story')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 28) || 'story';
+    state.storyId = `story_${slug}_${Date.now().toString(36)}`;
+  }
+  return state.storyId;
+}
+
+export function enforceImageCap(state, maxImages = MAX_IMAGES_PER_STORY) {
+  if (!Array.isArray(state?.messages)) return 0;
+  const withImg = state.messages.filter((m) => m && m.imageUrl);
+  const excess = withImg.length - maxImages;
+  if (excess <= 0) return 0;
+  for (let i = 0; i < excess; i += 1) {
+    withImg[i].imageUrl = '';
+    withImg[i].imagePruned = true;
+  }
+  return excess;
+}
+
 export function buildStateFromTemplate(template) {
   const sc = template.scene || {};
   const pro = template.protagonist || {};
   const proStats = pro.stats || {};
+  const slug = String(template.title || template.id || 'story')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 28) || 'story';
   return {
+    storyId: `story_${slug}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
     scenarioId: template.id || 'custom',
     title: template.title || 'Untitled Story',
     vibe: template.vibe || 'Grounded Realistic Drama',
@@ -289,6 +322,7 @@ export function loadSavedState() {
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.protagonist || !Array.isArray(parsed.messages)) return null;
     parsed.messages = stripErrorMessages(parsed.messages);
+    ensureStoryId(parsed);
     return parsed;
   } catch {
     return null;
@@ -297,6 +331,8 @@ export function loadSavedState() {
 
 export function saveStoryState(state) {
   try {
+    ensureStoryId(state);
+    enforceImageCap(state, MAX_IMAGES_PER_STORY);
     const copy = structuredClone(state);
     copy.undoSnapshot = null;
     copy.messages = stripErrorMessages(copy.messages);

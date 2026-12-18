@@ -145,15 +145,34 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
   ].filter(Boolean).join('\n');
 }
 
-export function buildBrainstormPrompt({ direction = '', characterName = '', characterLook = '', traits = '' }) {
+export function buildBrainstormPrompt({ direction = '', characterName = '', characterLook = '', traits = '', styleReference = '' }) {
+  const sampleBlueprint = [
+    'Create a grounded, realistic modern drama roleplay following Bailey (18).',
+    'Bailey was adopted into an unkind, cold household and grew up poor in worn hand-me-downs, though she is strikingly pretty, genuinely smart, and keeps her head down. Nothing extraordinary has happened yet — it starts on an ordinary morning before an unannounced biological inheritance flips her entire social circle upside down.',
+    'IMPORTANT AGE RULE: Every character involved in romance or adult tension is 18 or older. No minors.',
+    'PERSPECTIVE: I play my character in first-person ("I", "me", "my"). Describe the world and NPCs in second-person ("you") or observation. NEVER speak, act, decide, or invent thoughts for my character.',
+    'ELLIPSIS & OOC: A message of "..." means you write the next organic beat around me without steering my actions. Anything inside (...) is an out-of-character instruction.',
+    'FORMAT & PACING: Tight non-redundant pacing — action beats only when needed, dialogue highlighted inline, 1 NPC talks directly to me per beat. Do not use phones or texts to drive plot or tension.',
+    'CREATIVE LICENSE: 70% my direction, 30% your organic twists and realistic social complications. Real people comply smoothly unless something genuinely clashes — never artificially roadblock. Infer fast typos silently.',
+    'OPTIONS: Always finish with two concise options (A and B) plus room to write my own.',
+    'CONSISTENCY: One classmate (Tessa Brooks) subtly looks down on Bailey; keep her consistent rather than cartoon-villainous.',
+    'START: An ordinary morning outside class before the first bell rings.'
+  ].join('\n');
+
+  const trimmedRef = String(styleReference || '').trim().slice(0, 900);
+
   return [
-    'You are the user\'s creative story partner helping brainstorm and build grounded, realistic contemporary roleplay concepts (NO fantasy, NO sci-fi, NO superheroes, NO dystopia).',
-    'Every concept MUST be 100% realistic modern life: college/grad school, slice-of-life coffee shop/apartment/workplace, quiet inheritance/family drama, small-town or big-city social dynamics, realistic tension and slow-burn connection.',
-    'AGE RULE: All romantic/dramatic leads must be 18 or older (university students, young adults, professionals).',
-    `User Direction/Mood: ${direction || 'Give me 4 fresh realistic modern drama / slice-of-life ideas that fit a shy or quiet lead caught in strong social or emotional stakes.'}`,
-    characterName ? `Preferred Protagonist Name: ${characterName}` : 'Protagonist Name: Paige or Bailey (or an ordinary realistic name unless user gave one)',
+    'You are the user\'s creative story partner helping brainstorm 4 grounded, realistic contemporary roleplay concepts (NO fantasy, NO sci-fi, NO superheroes, NO dystopia).',
+    'Every concept MUST feel like real modern life (college/grad school, quiet workplace/diner/apartment, family/inheritance drama, realistic social hierarchy & slow-burn tension) and drop into Scene 1 BEFORE anything melodramatic explodes.',
+    'AGE RULE: Every character involved in romance or adult tension is 18 or older.',
+    `User Direction/Mood: ${direction || 'Give me 4 fresh grounded modern drama / slice-of-life ideas fitting a quiet, sharp protagonist caught in real social stakes.'}`,
+    characterName ? `Preferred Protagonist Name: ${characterName}` : 'Protagonist Name: Ordinary grounded name like Paige or Bailey unless user gave one.',
     characterLook ? `Preferred Look: ${characterLook}` : '',
-    traits ? `Preferred Personality: ${traits}` : 'Preferred Personality: shy, soft-spoken, observant, genuine (NOT cold/aggressive cliché unless requested)',
+    traits ? `Preferred Personality: ${traits}` : 'Preferred Personality: shy, soft-spoken, observant, genuine (NOT cold/snarky cliché unless requested)',
+    '',
+    'STYLE BLUEPRINT — Write each idea\'s "masterPrompt" following this EXACT structure and tone:',
+    sampleBlueprint,
+    trimmedRef ? `\nCURRENT STORY REFERENCE (match this tone & vibe if relevant):\n${trimmedRef}` : '',
     '',
     'Respond ONLY with valid JSON matching this schema:',
     '{',
@@ -163,22 +182,26 @@ export function buildBrainstormPrompt({ direction = '', characterName = '', char
     '      "title": "Short atmospheric title",',
     '      "tagline": "1-sentence hook explaining the social/emotional tension",',
     '      "vibe": "2-4 word vibe tag",',
-    '      "protagonist": { "name": "string", "age": 20, "look": "1 concise realistic visual sentence", "traits": "short personality phrase" },',
+    '      "protagonist": {',
+    '        "name": "string", "age": 20, "look": "1 realistic visual sentence", "traits": "short personality phrase",',
+    '        "stats": { "health": 88, "mood": 62, "energy": 78, "social": 32, "money": 45, "status": "short social/wealth tier" },',
+    '        "inventory": ["2-3 realistic carried items"]',
+    '      },',
     '      "scene": { "location": "Concrete realistic place", "timeOfDay": "e.g. Tuesday, 8:40 AM", "atmosphere": "1-3 words" },',
     '      "cast": [',
-    '        { "id": "c_1", "name": "Full Name", "role": "Role in her orbit", "personality": "short grounded description", "warmth": 45, "tension": 35, "impression": "How they view her right now", "present": true, "memories": ["Starting beat"] },',
-    '        { "id": "c_2", "name": "Full Name", "role": "Second grounded person", "personality": "short grounded description", "warmth": 30, "tension": 50, "impression": "Initial impression", "present": true, "memories": ["Starting beat"] }',
+    '        { "id": "c_1", "name": "Full Name", "role": "Role in orbit", "status": "social/wealth tag", "personality": "short grounded note", "warmth": 45, "tension": 35, "impression": "How they see protagonist", "present": true, "met": true, "memories": ["Starting beat"] },',
+    '        { "id": "c_2", "name": "Full Name", "role": "Offscreen or second person", "status": "social/wealth tag", "personality": "short grounded note", "warmth": 50, "tension": 20, "impression": "Context", "present": false, "met": false, "memories": ["Context beat"] }',
     '      ],',
     '      "threads": [ { "id": "t_1", "title": "Core ongoing tension", "status": "active" } ],',
-    '      "masterPrompt": "Complete copyable prompt block containing: Role & Premise, 1st-person perspective, IMPORTANT AGE RULE (18+), ELLIPSIS RULE (... to continue + A/B options), LENGTH RULE (tight physical prose), OOC (...) rule, 70/30 creative license, no-phone rule, and BEGINNING instruction.",',
-    '      "openingNarrative": "2-3 vivid, physical paragraphs launching Scene 1 right at the arrival moment without acting or speaking for the protagonist.",',
+    '      "masterPrompt": "Complete copyable prompt matching the STYLE BLUEPRINT above (Role & Setup, IMPORTANT AGE RULE, PERSPECTIVE, ELLIPSIS & OOC, FORMAT & PACING, CREATIVE LICENSE, OPTIONS, CONSISTENCY, START).",',
+    '      "openingNarrative": "Concise grounded opening arrival beat without speaking or acting for the protagonist.",',
     '      "dialogue": [ { "castId": "c_1", "name": "Name", "line": "Short grounded opening line", "tone": "guarded" } ],',
-    '      "options": { "A": "First concrete response option", "B": "Second contrasting option" },',
+    '      "options": { "A": "First concrete action or voice choice", "B": "Second contrasting action or voice choice" },',
     '      "imagePrompt": "Realistic candid 35mm photograph description of Scene 1"',
     '    }',
     '  ]',
     '}',
-    'Provide 4 distinct, vivid realistic concepts inside "ideas" (keep JSON compact enough so all 4 are complete and valid).'
+    'Provide 4 distinct realistic concepts inside "ideas" (compact valid JSON, escape all internal quotes).'
   ].filter(Boolean).join('\n');
 }
 

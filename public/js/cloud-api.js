@@ -55,7 +55,7 @@ export async function runDirectTurn({ playerInput, gameState, history, lengthMod
   });
 }
 
-export async function runDirectBrainstorm({ direction, characterName, characterLook, traits, llm }) {
+export async function runDirectBrainstorm({ direction, characterName, characterLook, traits, styleReference, llm }) {
   return callGroqDirect({
     apiKey: llm.apiKey,
     model: llm.model,
@@ -66,7 +66,7 @@ export async function runDirectBrainstorm({ direction, characterName, characterL
         role: 'system',
         content: 'You are a grounded realistic interactive fiction designer. Output strictly valid JSON with realistic contemporary concepts only.'
       },
-      { role: 'user', content: buildBrainstormPrompt({ direction, characterName, characterLook, traits }) }
+      { role: 'user', content: buildBrainstormPrompt({ direction, characterName, characterLook, traits, styleReference }) }
     ]
   });
 }
@@ -125,14 +125,22 @@ export function writeBrowserSaveMap(map) {
 export function listBrowserSaves() {
   const map = readBrowserSaveMap();
   return Object.values(map)
-    .map((doc) => ({
-      id: doc.id,
-      name: doc.name,
-      title: doc.state?.title || 'Story',
-      protagonist: doc.state?.protagonist?.name || 'Protagonist',
-      turn: doc.state?.turn || 1,
-      updatedAt: doc.updatedAt || 0
-    }))
+    .map((doc) => {
+      const byteSize = new TextEncoder().encode(JSON.stringify(doc)).length;
+      const imageCount = Array.isArray(doc.state?.messages) ? doc.state.messages.filter((m) => m && m.imageUrl).length : 0;
+      return {
+        id: doc.id,
+        storyId: doc.state?.storyId || doc.id,
+        name: doc.name,
+        title: doc.state?.title || 'Story',
+        protagonist: doc.state?.protagonist?.name || 'Protagonist',
+        turn: doc.state?.turn || 1,
+        updatedAt: doc.updatedAt || 0,
+        status: doc.status === 'archived' ? 'archived' : 'active',
+        imageCount,
+        byteSize
+      };
+    })
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 

@@ -239,6 +239,7 @@
               <button class="btn primary" id="brainstormBtn" type="button">Brainstorm Ideas</button>
               <button class="btn secondary" id="buildCustomSceneBtn" type="button">Launch Direct</button>
             </div>
+            <div class="muted-small" id="brainstormProviderNote" style="margin-top:6px;">Brainstorming uses Groq (0 Abacus credits)</div>
           </div>
 
           <div class="ideas-scroll" id="ideasContainer">
@@ -258,13 +259,34 @@
         <h2>Saved Roleplays</h2>
         <button class="icon-close" data-close="savesModal" type="button">&times;</button>
       </div>
-      <p class="muted-small" id="savesStorageHint">
-        Your active story auto-syncs across devices in the background. Save custom snapshots or backups below anytime.
-      </p>
 
+      <div class="saves-storage-box" id="savesStorageBox">
+        <div class="saves-storage-head">
+          <span id="savesStorageLabel">Cloud KV Storage</span>
+          <span id="savesStorageStats">Calculating...</span>
+        </div>
+        <div class="storage-bar-track">
+          <div class="storage-bar-fill" id="savesStorageFill" style="width:0%"></div>
+        </div>
+        <div class="muted-small" id="savesStorageHint" style="margin-top:5px;">
+          Each story saves to its own slot (up to 10 images per story, oldest rotates out automatically).
+        </div>
+      </div>
+
+      <div class="saves-tabs-row">
+        <div class="saves-tabs" id="savesTabs">
+          <button type="button" class="saves-tab-btn active" data-saves-tab="active">Active (<span id="savesActiveCount">0</span>)</button>
+          <button type="button" class="saves-tab-btn" data-saves-tab="archived">Archived (<span id="savesArchivedCount">0</span>)</button>
+        </div>
+        <button class="btn secondary compact-btn" id="savesNewStoryBtn" type="button">+ New Story</button>
+      </div>
+
+      <div class="saves-list" id="savesList"></div>
+
+      <div class="divider"></div>
       <div class="save-create-row">
-        <input type="text" id="saveSlotNameInput" placeholder="Name this save (e.g. 'Bailey - Before the Will')" />
-        <button class="btn primary" id="saveSlotSubmitBtn" type="button">Save Current</button>
+        <input type="text" id="saveSlotNameInput" placeholder="Save checkpoint snapshot (e.g. 'Bailey - Before the Will')" />
+        <button class="btn primary" id="saveSlotSubmitBtn" type="button">Save Snapshot</button>
       </div>
 
       <div class="save-create-row" style="margin-top:8px; flex-wrap:wrap;">
@@ -274,9 +296,6 @@
           <input type="file" id="importSaveJsonInput" accept="application/json,.json" class="hidden" />
         </label>
       </div>
-
-      <div class="divider"></div>
-      <div class="saves-list" id="savesList"></div>
     </div>
   </div>
 

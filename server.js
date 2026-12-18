@@ -279,7 +279,7 @@ async function handleApi(req, res, requestUrl) {
   if (req.method === 'POST' && pathname === '/api/brainstorm') {
     try {
       const body = await readJsonBody(req);
-      const { direction = '', characterName = '', characterLook = '', traits = '', llm = {} } = body;
+      const { direction = '', characterName = '', characterLook = '', traits = '', styleReference = '', llm = {} } = body;
       const result = await callLlmProvider({
         provider: llm.provider || 'groq',
         apiKey: llm.apiKey || '',
@@ -294,7 +294,7 @@ async function handleApi(req, res, requestUrl) {
           },
           {
             role: 'user',
-            content: buildBrainstormPrompt({ direction, characterName, characterLook, traits })
+            content: buildBrainstormPrompt({ direction, characterName, characterLook, traits, styleReference })
           }
         ]
       });
@@ -381,57 +381,117 @@ function sanitizeSaveId(raw) {
     .slice(0, 64);
 }
 
+const DISK_QUOTA_BYTES = 1024 * 1024 * 1024;
+const ACTIVE_META_FILE = '_active_meta.json';
+
+function countStateImages(state) {
+  return Array.isArray(state?.messages) ? state.messages.filter((m) => m && m.imageUrl).length : 0;
+}
+
+async function readActiveStoryMeta() {
+  try {
+    const raw = await fs.readFile(path.join(SAVES_DIR, ACTIVE_META_FILE), 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 async function handleSavesApi(req, res, pathname) {
   await fs.mkdir(SAVES_DIR, { recursive: true });
 
   if (req.method === 'GET' && pathname === '/api/saves') {
-    const entries = await fs.readdir(SAVES_DIR).catch(() => []);
+    const [entries, activeMeta] = await Promise.all([
+      fs.readdir(SAVES_DIR).catch(() => []),
+      readActiveStoryMeta()
+    ]);
     const saves = [];
+    let totalBytes = 0;
     for (const file of entries) {
-      if (!file.endsWith('.json')) continue;
+      if (!file.endsWith('.json') || file === ACTIVE_META_FILE) continue;
       try {
         const raw = await fs.readFile(path.join(SAVES_DIR, file), 'utf8');
+        const byteSize = Buffer.byteLength(raw, 'utf8');
+        totalBytes += byteSize;
         const doc = JSON.parse(raw);
+        const id = doc.id || file.replace(/\.json$/, '');
+        if (id === 'live_current') continue;
         saves.push({
-          id: doc.id || file.replace(/\.json$/, ''),
+          id,
+          storyId: doc.state?.storyId || id,
           name: doc.name || doc.state?.title || 'Untitled Save',
           title: doc.state?.title || 'Story',
           protagonist: doc.state?.protagonist?.name || 'Protagonist',
           turn: doc.state?.turn || 1,
-          updatedAt: doc.updatedAt || 0
+          updatedAt: doc.updatedAt || 0,
+          status: doc.status === 'archived' ? 'archived' : 'active',
+          imageCount: countStateImages(doc.state),
+          byteSize
         });
       } catch {
         // skip corrupted save
       }
     }
     saves.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return sendJson(res, 200, { saves: saves.filter((x) => x.id !== 'live_current') });
+    return sendJson(res, 200, {
+      saves,
+      activeStoryId: activeMeta?.storyId || '',
+      storage: {
+        totalBytes,
+        limitBytes: DISK_QUOTA_BYTES,
+        percent: Number(((totalBytes / DISK_QUOTA_BYTES) * 100).toFixed(4)),
+        count: saves.length
+      }
+    });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/saves/active') {
+    const activeMeta = await readActiveStoryMeta();
+    const candidates = [activeMeta?.storyId, 'live_current'].filter(Boolean);
+    for (const id of candidates) {
+      try {
+        const raw = await fs.readFile(path.join(SAVES_DIR, `${id}.json`), 'utf8');
+        return sendJson(res, 200, JSON.parse(raw));
+      } catch {
+        // try fallback
+      }
+    }
+    return sendJson(res, 200, { exists: false, state: null });
   }
 
   if (req.method === 'POST' && pathname === '/api/saves') {
     try {
       const body = await readJsonBody(req, 15_000_000);
-      const { id, name, state } = body;
+      const { id, name, state, status = 'active', isActive = false } = body;
       if (!state || !state.protagonist) {
         return sendJson(res, 400, { error: 'Valid story state is required' });
       }
       const saveName = String(name || state.title || 'Saved Roleplay').trim().slice(0, 80);
-      const saveId = sanitizeSaveId(id || `${saveName}_${Date.now().toString(36)}`);
-      const doc = {
-        id: saveId,
-        name: saveName,
-        updatedAt: Date.now(),
-        state
-      };
-      await fs.writeFile(path.join(SAVES_DIR, `${saveId}.json`), JSON.stringify(doc), 'utf8');
+      const saveId = sanitizeSaveId(id || state.storyId || `${saveName}_${Date.now().toString(36)}`);
+      const saveStatus = status === 'archived' ? 'archived' : 'active';
+      const updatedAt = Date.now();
+      const doc = { id: saveId, name: saveName, status: saveStatus, updatedAt, state };
+      const serialized = JSON.stringify(doc);
+      const byteSize = Buffer.byteLength(serialized, 'utf8');
+      await fs.writeFile(path.join(SAVES_DIR, `${saveId}.json`), serialized, 'utf8');
+      if (isActive) {
+        await fs.writeFile(path.join(SAVES_DIR, ACTIVE_META_FILE), JSON.stringify({ storyId: saveId, updatedAt }), 'utf8');
+        if (saveId !== 'live_current') {
+          await fs.unlink(path.join(SAVES_DIR, 'live_current.json')).catch(() => {});
+        }
+      }
       return sendJson(res, 200, {
         save: {
           id: doc.id,
+          storyId: state.storyId || saveId,
           name: doc.name,
           title: state.title,
           protagonist: state.protagonist?.name,
           turn: state.turn,
-          updatedAt: doc.updatedAt
+          updatedAt: doc.updatedAt,
+          status: saveStatus,
+          imageCount: countStateImages(state),
+          byteSize
         }
       });
     } catch (err) {
@@ -450,6 +510,39 @@ async function handleSavesApi(req, res, pathname) {
       return sendJson(res, 200, JSON.parse(raw));
     } catch {
       if (saveId === 'live_current') return sendJson(res, 200, { exists: false, state: null });
+      return sendJson(res, 404, { error: 'Save not found' });
+    }
+  }
+
+  if (req.method === 'PATCH') {
+    try {
+      const body = await readJsonBody(req);
+      const raw = await fs.readFile(filePath, 'utf8');
+      const doc = JSON.parse(raw);
+      if (body.status === 'active' || body.status === 'archived') doc.status = body.status;
+      if (body.name && String(body.name).trim()) doc.name = String(body.name).trim().slice(0, 80);
+      doc.updatedAt = Date.now();
+      const serialized = JSON.stringify(doc);
+      const byteSize = Buffer.byteLength(serialized, 'utf8');
+      await fs.writeFile(filePath, serialized, 'utf8');
+      if (body.setActive) {
+        await fs.writeFile(path.join(SAVES_DIR, ACTIVE_META_FILE), JSON.stringify({ storyId: saveId, updatedAt: doc.updatedAt }), 'utf8');
+      }
+      return sendJson(res, 200, {
+        save: {
+          id: saveId,
+          storyId: doc.state?.storyId || saveId,
+          name: doc.name,
+          title: doc.state?.title || 'Story',
+          protagonist: doc.state?.protagonist?.name || 'Protagonist',
+          turn: doc.state?.turn || 1,
+          updatedAt: doc.updatedAt,
+          status: doc.status === 'archived' ? 'archived' : 'active',
+          imageCount: countStateImages(doc.state),
+          byteSize
+        }
+      });
+    } catch {
       return sendJson(res, 404, { error: 'Save not found' });
     }
   }

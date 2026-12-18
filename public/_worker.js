@@ -200,6 +200,12 @@ async function handleImageProxy(url, env) {
   });
 }
 
+const KV_FREE_LIMIT_BYTES = 1024 * 1024 * 1024; // 1 GB Cloudflare KV free plan storage limit
+
+function countStateImages(state) {
+  return Array.isArray(state?.messages) ? state.messages.filter((m) => m && m.imageUrl).length : 0;
+}
+
 async function handleSavesKv(request, env, pathname) {
   const kv = env.SAVES_KV;
   if (!kv) {
@@ -207,51 +213,99 @@ async function handleSavesKv(request, env, pathname) {
   }
 
   if (request.method === 'GET' && pathname === '/api/saves') {
-    const listed = await kv.list({ prefix: 'save:' });
+    const [listed, activeMeta] = await Promise.all([
+      kv.list({ prefix: 'save:' }),
+      kv.get('meta:active_story_id', 'json').catch(() => null)
+    ]);
     const saves = [];
+    let totalBytes = 0;
     for (const entry of listed.keys || []) {
-      const m = entry.metadata;
-      if (m) {
-        saves.push(m);
-      } else {
-        const doc = await kv.get(entry.name, 'json').catch(() => null);
+      let m = entry.metadata ? { ...entry.metadata } : null;
+      if (!m || typeof m.byteSize !== 'number') {
+        const raw = await kv.get(entry.name, 'text').catch(() => '');
+        const byteSize = raw ? new TextEncoder().encode(raw).length : 0;
+        const doc = raw ? JSON.parse(raw) : null;
         if (doc) {
-          saves.push({
+          m = {
             id: doc.id,
+            storyId: doc.state?.storyId || doc.id,
             name: doc.name,
             title: doc.state?.title || 'Story',
             protagonist: doc.state?.protagonist?.name || 'Protagonist',
             turn: doc.state?.turn || 1,
-            updatedAt: doc.updatedAt || 0
-          });
+            updatedAt: doc.updatedAt || 0,
+            status: doc.status === 'archived' ? 'archived' : 'active',
+            imageCount: countStateImages(doc.state),
+            byteSize
+          };
         }
       }
+      if (m) {
+        totalBytes += Number(m.byteSize || 0);
+        if (m.id !== 'live_current') saves.push(m);
+      }
     }
-    const filteredSaves = saves
-      .filter((x) => x.id !== 'live_current')
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return jsonResponse({ saves: filteredSaves });
+    const filteredSaves = saves.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return jsonResponse({
+      saves: filteredSaves,
+      activeStoryId: activeMeta?.storyId || '',
+      storage: {
+        totalBytes,
+        limitBytes: KV_FREE_LIMIT_BYTES,
+        percent: Number(((totalBytes / KV_FREE_LIMIT_BYTES) * 100).toFixed(4)),
+        count: filteredSaves.length
+      }
+    });
+  }
+
+  if (request.method === 'GET' && pathname === '/api/saves/active') {
+    const activeMeta = await kv.get('meta:active_story_id', 'json').catch(() => null);
+    let doc = null;
+    if (activeMeta?.storyId) {
+      doc = await kv.get(`save:${activeMeta.storyId}`, 'json').catch(() => null);
+    }
+    if (!doc) {
+      doc = await kv.get('save:live_current', 'json').catch(() => null);
+    }
+    if (!doc) {
+      return jsonResponse({ exists: false, state: null }, 200);
+    }
+    return jsonResponse(doc);
   }
 
   if (request.method === 'POST' && pathname === '/api/saves') {
     const body = await request.json().catch(() => ({}));
-    const { id, name, state } = body;
+    const { id, name, state, status = 'active', isActive = false } = body;
     if (!state || !state.protagonist) {
       return jsonResponse({ error: 'Valid story state is required' }, 400);
     }
     const saveName = String(name || state.title || 'Saved Roleplay').trim().slice(0, 80);
-    const saveId = sanitizeSaveId(id || `${saveName}_${Date.now().toString(36)}`);
+    const saveId = sanitizeSaveId(id || state.storyId || `${saveName}_${Date.now().toString(36)}`);
+    const saveStatus = status === 'archived' ? 'archived' : 'active';
+    const updatedAt = Date.now();
+    const doc = { id: saveId, name: saveName, status: saveStatus, updatedAt, state };
+    const serialized = JSON.stringify(doc);
+    const byteSize = new TextEncoder().encode(serialized).length;
     const meta = {
       id: saveId,
+      storyId: state.storyId || saveId,
       name: saveName,
       title: state.title || 'Story',
       protagonist: state.protagonist?.name || 'Protagonist',
       turn: state.turn || 1,
-      updatedAt: Date.now()
+      updatedAt,
+      status: saveStatus,
+      imageCount: countStateImages(state),
+      byteSize
     };
-    const doc = { id: saveId, name: saveName, updatedAt: meta.updatedAt, state };
-    await kv.put(`save:${saveId}`, JSON.stringify(doc), { metadata: meta });
-    return jsonResponse({ save: meta });
+    await kv.put(`save:${saveId}`, serialized, { metadata: meta });
+    if (isActive) {
+      await kv.put('meta:active_story_id', JSON.stringify({ storyId: saveId, updatedAt }));
+      if (saveId !== 'live_current') {
+        await kv.delete('save:live_current').catch(() => {});
+      }
+    }
+    return jsonResponse({ save: meta, activeStoryId: isActive ? saveId : undefined });
   }
 
   const saveId = sanitizeSaveId(pathname.slice('/api/saves/'.length));
@@ -266,11 +320,47 @@ async function handleSavesKv(request, env, pathname) {
     return jsonResponse(doc);
   }
 
+  if (request.method === 'PATCH') {
+    const body = await request.json().catch(() => ({}));
+    const doc = await kv.get(`save:${saveId}`, 'json').catch(() => null);
+    if (!doc) return jsonResponse({ error: 'Save not found' }, 404);
+    if (body.status === 'active' || body.status === 'archived') {
+      doc.status = body.status;
+    }
+    if (body.name && String(body.name).trim()) {
+      doc.name = String(body.name).trim().slice(0, 80);
+    }
+    doc.updatedAt = Date.now();
+    const serialized = JSON.stringify(doc);
+    const byteSize = new TextEncoder().encode(serialized).length;
+    const meta = {
+      id: saveId,
+      storyId: doc.state?.storyId || saveId,
+      name: doc.name,
+      title: doc.state?.title || 'Story',
+      protagonist: doc.state?.protagonist?.name || 'Protagonist',
+      turn: doc.state?.turn || 1,
+      updatedAt: doc.updatedAt,
+      status: doc.status === 'archived' ? 'archived' : 'active',
+      imageCount: countStateImages(doc.state),
+      byteSize
+    };
+    await kv.put(`save:${saveId}`, serialized, { metadata: meta });
+    if (body.setActive) {
+      await kv.put('meta:active_story_id', JSON.stringify({ storyId: saveId, updatedAt: doc.updatedAt }));
+    }
+    return jsonResponse({ save: meta });
+  }
+
   if (request.method === 'DELETE') {
     if (saveId === 'live_current' || saveId.startsWith('autosave_')) {
       return jsonResponse({ error: 'Auto-save cannot be deleted' }, 403);
     }
+    const activeMeta = await kv.get('meta:active_story_id', 'json').catch(() => null);
     await kv.delete(`save:${saveId}`);
+    if (activeMeta?.storyId === saveId) {
+      await kv.delete('meta:active_story_id').catch(() => {});
+    }
     return jsonResponse({ ok: true });
   }
 
@@ -355,7 +445,7 @@ export default {
     if (request.method === 'POST' && pathname === '/api/brainstorm') {
       try {
         const body = await request.json().catch(() => ({}));
-        const { direction = '', characterName = '', characterLook = '', traits = '', llm = {} } = body;
+        const { direction = '', characterName = '', characterLook = '', traits = '', styleReference = '', llm = {} } = body;
         const result = await callLlmProvider(env, {
           provider: llm.provider || 'groq',
           apiKey: llm.apiKey || '',
@@ -367,7 +457,7 @@ export default {
               role: 'system',
               content: 'You are a grounded realistic interactive fiction designer. Output strictly valid JSON with realistic contemporary concepts only.'
             },
-            { role: 'user', content: buildBrainstormPrompt({ direction, characterName, characterLook, traits }) }
+            { role: 'user', content: buildBrainstormPrompt({ direction, characterName, characterLook, traits, styleReference }) }
           ]
         });
         return jsonResponse(result);

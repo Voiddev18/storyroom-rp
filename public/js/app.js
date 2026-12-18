@@ -15,10 +15,13 @@ import {
   buildStateFromTemplate,
   createNewStoryState,
   createOfflineIdeaFallback,
+  enforceImageCap,
   ensureProtagonistStats,
+  ensureStoryId,
   exportStoryMarkdown,
   getCastColor,
   loadSavedState,
+  MAX_IMAGES_PER_STORY,
   normalizeTurnBlocks,
   runOfflineRpTurn,
   saveStoryState,
@@ -91,6 +94,9 @@ let lastAutosaveLabel = '';
 let lastCloudSyncAt = 0;
 let runtimeName = 'unknown';
 let activeDevTab = 'overview';
+let activeSavesTab = 'active';
+let activeCloudStoryId = '';
+let savesStorageMeta = { totalBytes: 0, limitBytes: 1024 * 1024 * 1024, percent: 0, count: 0 };
 const devApiLogs = [];
 
 function pushDevLog(entry) {
@@ -193,6 +199,31 @@ function getActiveLlmConfig() {
   };
 }
 
+function getBrainstormLlmConfig() {
+  if (settings.provider === 'offline') return { provider: 'offline' };
+  if (hasEnvGroqKey || settings.apiKey) {
+    return {
+      provider: 'groq',
+      model: settings.groqModel || 'openai/gpt-oss-120b',
+      apiKey: settings.apiKey || ''
+    };
+  }
+  return getActiveLlmConfig();
+}
+
+function updateBrainstormNote() {
+  const note = $('brainstormProviderNote');
+  if (!note) return;
+  const cfg = getBrainstormLlmConfig();
+  if (cfg.provider === 'groq') {
+    note.textContent = `Uses Groq (${(cfg.model || 'gpt-oss-120b').split('/').pop()}) · 0 Abacus credits`;
+  } else if (cfg.provider === 'offline') {
+    note.textContent = 'Offline Demo template mode';
+  } else {
+    note.textContent = `Uses ${cfg.provider} (${(cfg.model || '').split('/').pop()})`;
+  }
+}
+
 function updateEngineBadge() {
   const dot = $('engineDot');
   const txt = $('engineStatusText');
@@ -227,6 +258,7 @@ function updateEngineBadge() {
     dot.classList.add('warn');
     txt.textContent = 'Groq Key';
   }
+  updateBrainstormNote();
 }
 
 async function createBackupSnapshot(targetState, label = null) {
@@ -257,25 +289,61 @@ async function createBackupSnapshot(targetState, label = null) {
   return { id: backupId, name: backupName, protagonist: copy.protagonist?.name, turn: copy.turn, updatedAt: doc.updatedAt };
 }
 
+async function persistStorySlot(targetState, { isActive = false, status = 'active', customName = null } = {}) {
+  if (!targetState?.protagonist) return null;
+  const storyId = ensureStoryId(targetState);
+  enforceImageCap(targetState, MAX_IMAGES_PER_STORY);
+  const copy = structuredClone(targetState);
+  copy.undoSnapshot = null;
+  copy.messages = stripErrorMessages(copy.messages);
+  const saveName = customName || copy.title || 'Story';
+
+  if (hasCloudSaves) {
+    const res = await apiFetch('/api/saves', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: storyId, name: saveName, status, isActive, state: copy })
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    if (isActive) activeCloudStoryId = storyId;
+    if (data?.save) {
+      cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== data.save.id)];
+    }
+    return data?.save || null;
+  }
+
+  const map = readBrowserSaveMap();
+  const doc = { id: storyId, name: saveName, status, updatedAt: Date.now(), state: copy };
+  map[storyId] = doc;
+  writeBrowserSaveMap(map);
+  return {
+    id: storyId,
+    storyId,
+    name: saveName,
+    title: copy.title,
+    protagonist: copy.protagonist?.name,
+    turn: copy.turn,
+    status,
+    updatedAt: doc.updatedAt
+  };
+}
+
+async function persistCurrentStoryBeforeSwitch() {
+  if (!appUnlocked || !state?.protagonist) return;
+  clearTimeout(autosaveTimer);
+  const hasProgress = state.turn > 1 || (state.messages || []).length > 1 || (state.storyId && cachedSaves.some((s) => s.id === state.storyId));
+  if (!hasProgress) return;
+  await persistStorySlot(state, { isActive: false, status: 'active' }).catch(() => {});
+}
+
 function scheduleAutosave() {
   if (!hasCloudSaves || !appUnlocked || !state?.protagonist) return;
   clearTimeout(autosaveTimer);
   autosaveTimer = setTimeout(async () => {
     try {
-      const res = await apiFetch('/api/saves', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: 'live_current',
-          name: `[Live] ${state.title}`,
-          state
-        })
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data?.save) {
-          cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== 'live_current')];
-        }
+      const saved = await persistStorySlot(state, { isActive: true, status: 'active' });
+      if (saved) {
         lastAutosaveLabel = 'Synced';
         lastCloudSyncAt = Date.now();
         $('storyTitleLine').textContent = state.title || 'Untitled Story';
@@ -291,18 +359,13 @@ async function syncFromCloudLive(showNotify = false) {
   if (!hasCloudSaves || !appUnlocked || busy) return false;
   try {
     let doc = null;
-    const res = await apiFetch('/api/saves/live_current');
+    const res = await apiFetch('/api/saves/active');
     if (res.ok) {
       doc = await res.json().catch(() => null);
-    } else if (res.status === 404 && !hadLocalDraftOnBoot) {
-      // Backward compatibility if only an older save existed
-      const sRes = await apiFetch('/api/saves');
-      const sData = await sRes.json().catch(() => ({}));
-      const latest = (sData.saves || [])[0];
-      if (latest?.id) {
-        const docRes = await apiFetch(`/api/saves/${encodeURIComponent(latest.id)}`);
-        if (docRes.ok) doc = await docRes.json().catch(() => null);
-      }
+    }
+    if (!doc?.state) {
+      const legacyRes = await apiFetch('/api/saves/live_current');
+      if (legacyRes.ok) doc = await legacyRes.json().catch(() => null);
     }
 
     const cloudState = doc?.state;
@@ -310,21 +373,29 @@ async function syncFromCloudLive(showNotify = false) {
 
     const cloudTs = Number(cloudState.updatedAt || doc.updatedAt || 0);
     const localTs = Number(state?.updatedAt || 0);
+    const isDifferentStory = Boolean(cloudState.storyId && state?.storyId && cloudState.storyId !== state.storyId);
     const shouldPull = !hadLocalDraftOnBoot && state.turn === 1 && state.messages.length <= 1
       ? true
-      : cloudTs > localTs;
+      : isDifferentStory || cloudTs > localTs;
 
-    if (!shouldPull) return false;
+    if (!shouldPull) {
+      ensureStoryId(state);
+      activeCloudStoryId = doc.id || state.storyId;
+      return false;
+    }
 
-    // Auto-backup the previous local session if it diverged or is a different story
+    // Auto-backup the previous local session if it diverged
     const localLastId = state?.messages?.[state.messages.length - 1]?.id;
     const isDirectAncestor = Boolean(localLastId && cloudState.messages?.some((m) => m.id === localLastId));
     const hasMeaningfulLocal = state && (state.turn > 1 || (state.messages || []).length > 1 || state.title !== cloudState.title);
-    if (hasMeaningfulLocal && !isDirectAncestor && (localTs > 0 || state.turn > 1)) {
+    if (hasMeaningfulLocal && !isDirectAncestor && !isDifferentStory && (localTs > 0 || state.turn > 1)) {
       await createBackupSnapshot(state, `[Auto-Backup] ${state.title} (Turn ${state.turn})`).catch(() => {});
     }
 
     cloudState.messages = stripErrorMessages(cloudState.messages);
+    ensureStoryId(cloudState);
+    if (doc.id && doc.id !== 'live_current') cloudState.storyId = doc.id;
+    activeCloudStoryId = cloudState.storyId;
     state = cloudState;
     lastAutosaveLabel = 'Synced';
     lastCloudSyncAt = Date.now();
@@ -737,6 +808,22 @@ function renderFeed() {
       bar.append(cap, rerollBtn);
       wrap.appendChild(bar);
       box.appendChild(wrap);
+    } else if (msg.imagePruned && msg.imagePrompt) {
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-image-wrap';
+      const bar = document.createElement('div');
+      bar.className = 'msg-image-bar';
+      const cap = document.createElement('span');
+      cap.className = 'msg-image-caption';
+      cap.textContent = `Older image cleared (${MAX_IMAGES_PER_STORY}-img cap): ${msg.imagePrompt}`;
+      const rerollBtn = document.createElement('button');
+      rerollBtn.type = 'button';
+      rerollBtn.className = 'mini-btn';
+      rerollBtn.textContent = 'Reroll Image';
+      rerollBtn.addEventListener('click', () => attachImageToMessage(msg.id, msg.imagePrompt));
+      bar.append(cap, rerollBtn);
+      wrap.appendChild(bar);
+      box.appendChild(wrap);
     } else if (isErrMsg) {
       const actions = document.createElement('div');
       actions.className = 'msg-footer-actions';
@@ -819,7 +906,8 @@ function renderPresetsModal() {
     card.querySelector('h4').textContent = preset.title;
     card.querySelector('.tag').textContent = preset.vibe;
     card.querySelector('p').textContent = preset.premise;
-    card.querySelector('button').addEventListener('click', () => {
+    card.querySelector('button').addEventListener('click', async () => {
+      await persistCurrentStoryBeforeSwitch();
       state = createNewStoryState(preset.id);
       closeModal('storiesModal');
       renderAll();
@@ -893,12 +981,14 @@ async function attachImageToMessage(msgId, promptText) {
     const blob = await res.blob();
     const dataUrl = await blobToDataUrl(blob);
     target.imageUrl = dataUrl;
+    target.imagePruned = false;
     target.imageLoading = false;
+    const pruned = enforceImageCap(state, MAX_IMAGES_PER_STORY);
     state.updatedAt = Date.now();
     renderFeed();
     saveStoryState(state);
     scheduleAutosave();
-    showToast('Image added to chat');
+    showToast(pruned ? `Image added (oldest rotated out at ${MAX_IMAGES_PER_STORY}-img cap)` : 'Image added to chat');
   } catch (err) {
     target.imageLoading = false;
     renderFeed();
@@ -1081,18 +1171,20 @@ async function runBrainstorm() {
   const characterName = $('ideaName').value.trim();
   const characterLook = $('ideaLook').value.trim();
   const traits = $('ideaTraits').value.trim();
+  const brainstormLlm = getBrainstormLlmConfig();
 
   try {
     let ideas = [];
-    if (settings.provider === 'offline') {
+    if (brainstormLlm.provider === 'offline') {
       ideas = [createOfflineIdeaFallback({ direction, characterName, characterLook, traits })];
-    } else if (!hasBackend && settings.provider === 'groq') {
+    } else if (!hasBackend && brainstormLlm.provider === 'groq') {
       const data = await runDirectBrainstorm({
         direction,
         characterName,
         characterLook,
         traits,
-        llm: { model: settings.model, apiKey: settings.apiKey }
+        styleReference: state.masterPrompt || '',
+        llm: { model: brainstormLlm.model, apiKey: brainstormLlm.apiKey }
       });
       ideas = Array.isArray(data.parsed?.ideas) ? data.parsed.ideas : [];
     } else {
@@ -1104,7 +1196,8 @@ async function runBrainstorm() {
           characterName,
           characterLook,
           traits,
-          llm: getActiveLlmConfig()
+          styleReference: state.masterPrompt || '',
+          llm: brainstormLlm
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -1151,7 +1244,8 @@ function renderBrainstormIdeas() {
       showToast('Copied concept prompt!');
     });
 
-    card.querySelector('.play-idea-btn').addEventListener('click', () => {
+    card.querySelector('.play-idea-btn').addEventListener('click', async () => {
+      await persistCurrentStoryBeforeSwitch();
       state = buildStateFromTemplate(idea);
       renderAll();
       showToast(`Launched: ${state.title}`);
@@ -1203,6 +1297,7 @@ async function launchCustomWorldFromPrompt(promptText, extra = {}) {
       tpl = data.parsed;
     }
 
+    await persistCurrentStoryBeforeSwitch();
     state = buildStateFromTemplate(tpl);
     closeModal('storiesModal');
     renderAll();
@@ -1389,12 +1484,8 @@ function renderDevInspector() {
       showToast('Cloud KV not active');
       return;
     }
-    const res = await apiFetch('/api/saves', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'live_current', name: `[Live] ${state.title}`, state })
-    });
-    if (res.ok) {
+    const saved = await persistStorySlot(state, { isActive: true, status: 'active' });
+    if (saved) {
       lastAutosaveLabel = 'Synced';
       lastCloudSyncAt = Date.now();
       renderLeftPanel();
@@ -1470,52 +1561,159 @@ function renderDevInspector() {
   $('devRawStatePre').textContent = JSON.stringify(sanitizedState, null, 2);
 }
 
+function formatBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function renderStorageUsage() {
+  const label = $('savesStorageLabel');
+  const stats = $('savesStorageStats');
+  const fill = $('savesStorageFill');
+  if (!label || !stats || !fill) return;
+  const total = Number(savesStorageMeta.totalBytes || 0);
+  const limit = Number(savesStorageMeta.limitBytes || (hasCloudSaves ? 1024 * 1024 * 1024 : 5 * 1024 * 1024));
+  const pct = limit > 0 ? Math.min(100, (total / limit) * 100) : 0;
+  label.textContent = hasCloudSaves ? 'Cloud KV Storage' : 'Browser Storage';
+  stats.textContent = `${formatBytes(total)} / ${formatBytes(limit)} (${pct < 0.01 && total > 0 ? '<0.01' : pct.toFixed(2)}%)`;
+  fill.style.width = `${total > 0 ? Math.max(1.5, pct) : 0}%`;
+  fill.classList.toggle('warn', pct >= 60 && pct < 85);
+  fill.classList.toggle('high', pct >= 85);
+}
+
+function setSavesTab(tab) {
+  activeSavesTab = tab === 'archived' ? 'archived' : 'active';
+  document.querySelectorAll('.saves-tab-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.savesTab === activeSavesTab);
+  });
+  renderSavesRows(cachedSaves);
+}
+
 async function openSavesModal() {
-  $('saveSlotNameInput').value = `${state.title} (Turn ${state.turn})`;
+  $('saveSlotNameInput').value = `${state.title} (Checkpoint T${state.turn})`;
   openModal('savesModal');
   await refreshSavesList();
 }
 
 function renderSavesRows(saves) {
-  const customSaves = (saves || []).filter((s) => s.id !== 'live_current');
+  const all = (saves || []).filter((s) => s.id !== 'live_current');
+  const activeList = all.filter((s) => s.status !== 'archived');
+  const archivedList = all.filter((s) => s.status === 'archived');
+  if ($('savesActiveCount')) $('savesActiveCount').textContent = String(activeList.length);
+  if ($('savesArchivedCount')) $('savesArchivedCount').textContent = String(archivedList.length);
+
+  const visible = activeSavesTab === 'archived' ? archivedList : activeList;
+  const currentId = ensureStoryId(state);
   const listEl = $('savesList');
   listEl.innerHTML = '';
-  if (!customSaves.length) {
-    listEl.innerHTML = '<div class="empty-hint">No custom saved roleplays yet (your active session auto-syncs silently in the background). Name a slot above to save a snapshot.</div>';
+
+  if (!visible.length) {
+    listEl.innerHTML =
+      activeSavesTab === 'archived'
+        ? '<div class="empty-hint">No archived stories yet. Archive paused or finished stories from the Active tab anytime.</div>'
+        : '<div class="empty-hint">No active cloud stories yet. Play a turn or click Save Snapshot below to store your story.</div>';
     return;
   }
-  for (const s of customSaves) {
-    const isProtected = s.id === 'live_current' || String(s.id || '').startsWith('autosave_');
+
+  for (const s of visible) {
+    const isPlayingNow = Boolean(s.id === currentId || s.id === activeCloudStoryId || (s.storyId && s.storyId === currentId));
+    const isArchived = s.status === 'archived';
+    const isProtected = String(s.id || '').startsWith('autosave_');
     const row = document.createElement('div');
-    row.className = 'save-row';
+    row.className = `save-row${isPlayingNow ? ' is-playing' : ''}`;
     const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
+    const imgInfo = typeof s.imageCount === 'number' ? ` · ${s.imageCount}/${MAX_IMAGES_PER_STORY} imgs` : '';
+    const sizeInfo = typeof s.byteSize === 'number' ? ` · ${formatBytes(s.byteSize)}` : '';
     row.innerHTML = `
       <div>
-        <div class="save-row-title"></div>
+        <div class="save-row-title"><span class="save-name-text"></span>${isPlayingNow ? '<span class="save-active-pill">Playing Now</span>' : ''}</div>
         <div class="save-row-meta"></div>
       </div>
       <div class="save-row-actions">
-        <button type="button" class="btn primary compact-btn load-save-btn">Load</button>
+        ${isPlayingNow ? '' : '<button type="button" class="btn primary compact-btn load-save-btn">Play</button>'}
+        <button type="button" class="btn secondary compact-btn archive-save-btn">${isArchived ? 'Restore' : 'Archive'}</button>
         ${isProtected ? '' : '<button type="button" class="btn secondary compact-btn del-save-btn">Delete</button>'}
       </div>
     `;
-    row.querySelector('.save-row-title').textContent = s.name;
-    row.querySelector('.save-row-meta').textContent = `${s.protagonist || 'Protagonist'} · Turn ${s.turn || 1} · ${when}`;
-    row.querySelector('.load-save-btn').addEventListener('click', async () => {
-      let doc = null;
-      if (hasCloudSaves) {
-        const loadRes = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
-        doc = await loadRes.json();
-      } else {
-        doc = readBrowserSaveMap()[s.id];
-      }
-      if (doc?.state) {
-        state = doc.state;
-        closeModal('savesModal');
-        renderAll();
-        showToast(`Loaded: ${s.name}`);
-      }
-    });
+    row.querySelector('.save-name-text').textContent = s.name;
+    row.querySelector('.save-row-meta').textContent = `${s.protagonist || 'Protagonist'} · Turn ${s.turn || 1}${imgInfo}${sizeInfo}${when ? ` · ${when}` : ''}`;
+
+    const loadBtn = row.querySelector('.load-save-btn');
+    if (loadBtn) {
+      loadBtn.addEventListener('click', async () => {
+        loadBtn.disabled = true;
+        try {
+          await persistCurrentStoryBeforeSwitch();
+          let doc = null;
+          if (hasCloudSaves) {
+            const loadRes = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
+            doc = await loadRes.json();
+          } else {
+            doc = readBrowserSaveMap()[s.id];
+          }
+          if (doc?.state) {
+            doc.state.messages = stripErrorMessages(doc.state.messages);
+            if (!doc.state.storyId) doc.state.storyId = s.id;
+            state = doc.state;
+            activeCloudStoryId = s.id;
+            if (isArchived && hasCloudSaves) {
+              await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: 'active', setActive: true })
+              }).catch(() => {});
+            } else if (hasCloudSaves) {
+              await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ setActive: true })
+              }).catch(() => {});
+            }
+            closeModal('savesModal');
+            renderAll(false);
+            scrollFeedToBottom();
+            showToast(`Switched to: ${s.name}`);
+          }
+        } finally {
+          loadBtn.disabled = false;
+        }
+      });
+    }
+
+    const archBtn = row.querySelector('.archive-save-btn');
+    if (archBtn) {
+      archBtn.addEventListener('click', async () => {
+        const nextStatus = isArchived ? 'active' : 'archived';
+        archBtn.disabled = true;
+        try {
+          if (hasCloudSaves) {
+            const res = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: nextStatus })
+            });
+            if (!res.ok) throw new Error('Update failed');
+          } else {
+            const map = readBrowserSaveMap();
+            if (map[s.id]) {
+              map[s.id].status = nextStatus;
+              writeBrowserSaveMap(map);
+            }
+          }
+          s.status = nextStatus;
+          renderSavesRows(cachedSaves);
+          showToast(nextStatus === 'archived' ? 'Moved to Archived' : 'Restored to Active');
+        } catch (err) {
+          showToast(err.message || 'Archive failed');
+        } finally {
+          archBtn.disabled = false;
+        }
+      });
+    }
+
     const delBtn = row.querySelector('.del-save-btn');
     if (delBtn) {
       delBtn.addEventListener('click', async () => {
@@ -1526,9 +1724,9 @@ function renderSavesRows(saves) {
           delete map[s.id];
           writeBrowserSaveMap(map);
         }
-        cachedSaves = cachedSaves.filter((x) => x.id !== s.id);
-        renderSavesRows(cachedSaves);
-        showToast('Save deleted');
+        if (activeCloudStoryId === s.id) activeCloudStoryId = '';
+        await refreshSavesList();
+        showToast('Story deleted');
       });
     }
     listEl.appendChild(row);
@@ -1544,13 +1742,23 @@ async function refreshSavesList(optimisticSave = null) {
       const res = await apiFetch('/api/saves');
       const data = await res.json();
       saves = Array.isArray(data.saves) ? data.saves : [];
+      if (data.activeStoryId) activeCloudStoryId = data.activeStoryId;
+      if (data.storage) savesStorageMeta = data.storage;
     } else {
       saves = listBrowserSaves();
+      const totalBytes = saves.reduce((sum, x) => sum + Number(x.byteSize || 0), 0);
+      savesStorageMeta = {
+        totalBytes,
+        limitBytes: 5 * 1024 * 1024,
+        percent: Number(((totalBytes / (5 * 1024 * 1024)) * 100).toFixed(2)),
+        count: saves.length
+      };
     }
     if (optimisticSave && !saves.some((x) => x.id === optimisticSave.id)) {
       saves = [optimisticSave, ...saves];
     }
     cachedSaves = saves;
+    renderStorageUsage();
     renderSavesRows(saves);
   } catch (err) {
     listEl.innerHTML = `<div class="empty-hint">Could not load saves: ${err.message}</div>`;
@@ -1559,30 +1767,33 @@ async function refreshSavesList(optimisticSave = null) {
 
 async function saveCurrentRoleplay() {
   const nameInput = $('saveSlotNameInput');
-  const name = nameInput.value.trim() || `${state.title} (Turn ${state.turn})`;
+  const name = nameInput.value.trim() || `${state.title} (Checkpoint T${state.turn})`;
   const btn = $('saveSlotSubmitBtn');
   btn.disabled = true;
   try {
     let savedMeta = null;
+    const snapId = `snap_${Date.now().toString(36)}`;
+    const copy = structuredClone(state);
+    copy.undoSnapshot = null;
+    copy.storyId = snapId;
     if (hasCloudSaves) {
       const res = await apiFetch('/api/saves', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, state })
+        body: JSON.stringify({ id: snapId, name, status: 'active', isActive: false, state: copy })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       savedMeta = data.save || null;
     } else {
       const map = readBrowserSaveMap();
-      const id = `${name.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 48)}_${Date.now().toString(36)}`;
-      const doc = { id, name, updatedAt: Date.now(), state: structuredClone(state) };
-      map[id] = doc;
+      const doc = { id: snapId, name, status: 'active', updatedAt: Date.now(), state: copy };
+      map[snapId] = doc;
       writeBrowserSaveMap(map);
-      savedMeta = { id, name, protagonist: state.protagonist?.name, turn: state.turn, updatedAt: doc.updatedAt };
+      savedMeta = { id: snapId, storyId: snapId, name, protagonist: state.protagonist?.name, turn: state.turn, status: 'active', updatedAt: doc.updatedAt };
     }
     await refreshSavesList(savedMeta);
-    showToast(`Saved: ${name}`);
+    showToast(`Saved snapshot: ${name}`);
   } catch (err) {
     showToast(`Save failed: ${err.message}`);
   } finally {
@@ -1846,6 +2057,15 @@ function bindEvents() {
 
   $('quickSaveBtn').addEventListener('click', openSavesModal);
   $('saveSlotSubmitBtn').addEventListener('click', saveCurrentRoleplay);
+
+  document.querySelectorAll('.saves-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setSavesTab(btn.dataset.savesTab));
+  });
+
+  $('savesNewStoryBtn').addEventListener('click', () => {
+    closeModal('savesModal');
+    openModal('storiesModal');
+  });
 
   $('downloadSaveJsonBtn').addEventListener('click', () => {
     const payload = JSON.stringify({ name: state.title, updatedAt: Date.now(), state }, null, 2);
