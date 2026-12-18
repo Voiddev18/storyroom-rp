@@ -339,10 +339,10 @@ export default {
           apiKey: llm.apiKey || '',
           model: llm.model,
           temperature: llm.temperature,
-          maxTokens: lengthMode === 'cinematic' ? 2400 : 1900,
+          maxTokens: lengthMode === 'cinematic' ? 1650 : lengthMode === 'crisp' ? 800 : 1200,
           messages: [
             { role: 'system', content: buildTurnSystemPrompt(gameState, playerInput, lengthMode) },
-            ...(Array.isArray(history) ? history.slice(-12) : []),
+            ...(Array.isArray(history) ? history.slice(-6) : []),
             { role: 'user', content: String(playerInput).slice(0, 2000) }
           ]
         });

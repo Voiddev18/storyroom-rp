@@ -44,13 +44,13 @@ export async function runDirectTurn({ playerInput, gameState, history, lengthMod
   const systemPrompt = buildTurnSystemPrompt(gameState, playerInput, lengthMode);
   const messages = [
     { role: 'system', content: systemPrompt },
-    ...(Array.isArray(history) ? history.slice(-12) : []),
+    ...(Array.isArray(history) ? history.slice(-6) : []),
     { role: 'user', content: String(playerInput).slice(0, 2000) }
   ];
   return callGroqDirect({
     apiKey: llm.apiKey,
     model: llm.model,
-    maxTokens: lengthMode === 'cinematic' ? 2200 : 1700,
+    maxTokens: lengthMode === 'cinematic' ? 1650 : lengthMode === 'crisp' ? 800 : 1200,
     messages
   });
 }

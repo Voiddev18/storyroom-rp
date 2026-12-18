@@ -39,6 +39,56 @@ export function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
 
+export function normalizeTurnBlocks(payload = {}) {
+  const blocks = [];
+  if (Array.isArray(payload.blocks) && payload.blocks.length) {
+    for (const raw of payload.blocks) {
+      if (!raw || typeof raw !== 'object') continue;
+      if (raw.type === 'speech' && raw.line) {
+        blocks.push({
+          type: 'speech',
+          castId: raw.castId || null,
+          name: raw.name || 'Someone',
+          line: String(raw.line).trim()
+        });
+      } else if (raw.text && String(raw.text).trim()) {
+        blocks.push({
+          type: 'action',
+          text: String(raw.text).trim()
+        });
+      }
+    }
+  }
+
+  if (!blocks.length) {
+    if (payload.narrative && String(payload.narrative).trim()) {
+      blocks.push({ type: 'action', text: String(payload.narrative).trim() });
+    }
+    if (Array.isArray(payload.dialogue)) {
+      for (const d of payload.dialogue) {
+        if (!d?.line) continue;
+        blocks.push({
+          type: 'speech',
+          castId: d.castId || null,
+          name: d.name || 'Someone',
+          line: String(d.line).trim()
+        });
+      }
+    }
+  }
+
+  const textParts = blocks.filter((b) => b.type === 'action').map((b) => b.text);
+  const dialogue = blocks
+    .filter((b) => b.type === 'speech')
+    .map((b) => ({ castId: b.castId, name: b.name, line: b.line }));
+
+  return {
+    blocks,
+    text: textParts.join('\n\n'),
+    dialogue
+  };
+}
+
 function uid(prefix = 'm') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -214,6 +264,7 @@ export function snapshotForUndo(state) {
 
 export function applyStateChanges(state, changes = {}, turnPayload = {}) {
   const logs = [];
+  const deltaEvents = [];
   const sc = state.scene;
 
   if (changes.location && changes.location !== sc.location) {
@@ -249,8 +300,10 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
   if (Array.isArray(changes.castUpdates)) {
     for (const cu of changes.castUpdates) {
       if (!cu || (!cu.id && !cu.name)) continue;
+      let isNew = false;
       let person = state.cast.find((c) => (cu.id && c.id === cu.id) || (cu.name && c.name.toLowerCase() === cu.name.toLowerCase()));
       if (!person && cu.name) {
+        isNew = true;
         person = {
           id: cu.id || `c_${Date.now().toString(36)}`,
           name: cu.name,
@@ -268,16 +321,44 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
       }
       if (!person) continue;
       if (typeof cu.present === 'boolean') person.present = cu.present;
+
+      let wDelta = 0;
       if (typeof cu.warmthDelta === 'number' && cu.warmthDelta !== 0) {
+        const prevW = person.warmth;
         person.warmth = clamp(person.warmth + clamp(Math.round(cu.warmthDelta), -20, 20), 0, 100);
+        wDelta = person.warmth - prevW;
       }
+
+      let tDelta = 0;
       if (typeof cu.tensionDelta === 'number' && cu.tensionDelta !== 0) {
+        const prevT = person.tension;
         person.tension = clamp(person.tension + clamp(Math.round(cu.tensionDelta), -20, 20), 0, 100);
+        tDelta = person.tension - prevT;
       }
+
       if (cu.impression) person.impression = String(cu.impression);
       if (cu.memory) {
         person.memories.push(String(cu.memory));
         if (person.memories.length > 8) person.memories.shift();
+      }
+
+      if (isNew || wDelta !== 0 || tDelta !== 0) {
+        person.lastDelta = {
+          turn: state.turn,
+          warmth: wDelta,
+          tension: tDelta,
+          isNew
+        };
+        deltaEvents.push({
+          castId: person.id,
+          name: person.name,
+          color: person.color || getCastColor(state, person.id, person.name),
+          warmthDelta: wDelta,
+          tensionDelta: tDelta,
+          warmthNow: person.warmth,
+          tensionNow: person.tension,
+          isNew
+        });
       }
     }
   }
@@ -294,7 +375,7 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
     };
   }
 
-  return logs;
+  return { logs, deltaEvents };
 }
 
 export function runOfflineRpTurn(state, rawInput) {
@@ -302,37 +383,27 @@ export function runOfflineRpTurn(state, rawInput) {
   const speaker = state.cast.find((c) => c.present !== false) || state.cast[0];
   const isEllipsis = input === '...';
 
-  let narrative;
-  let dialogue = [];
-
+  const blocks = [];
   if (isEllipsis) {
-    narrative =
-      `A quiet beat settles over ${state.scene.location}. ${speaker ? `${speaker.name} shifts weight slowly, watching your expression for a second without pushing.` : 'Ambient noise from the hallway softens outside the door.'}`;
+    blocks.push({
+      type: 'action',
+      text: `${speaker ? `${speaker.name} glances your way for a second without pushing.` : `Quiet settles over ${state.scene.location}.`}`
+    });
+  } else if (speaker) {
+    blocks.push({ type: 'action', text: `${speaker.name} listens closely, posture loosening slightly.` });
+    blocks.push({ type: 'speech', castId: speaker.id, name: speaker.name, line: '"Take your time. Nobody\'s rushing you."' });
   } else {
-    narrative =
-      `${speaker ? `${speaker.name} listens closely as the moment hangs between you, posture loosening just enough to let the room breathe.` : `The air inside ${state.scene.location} settles around your words.`} Daylight catches along the edge of the table while everyone waits to see where you steer it next.`;
-    if (speaker) {
-      dialogue = [
-        {
-          castId: speaker.id,
-          name: speaker.name,
-          line: '"Take your time. Nobody\'s rushing you."',
-          tone: 'quiet'
-        }
-      ];
-    }
+    blocks.push({ type: 'action', text: `The quiet inside ${state.scene.location} leaves the room to you.` });
   }
 
   return {
-    narrative,
-    dialogue,
+    blocks,
     options: {
-      A: 'Stay relaxed and keep the conversation moving naturally.',
-      B: 'Shift your attention to what else is happening in the room.'
+      A: 'Take a small step forward and adjust your stance.',
+      B: 'Keep your eyes steady and answer plainly.'
     },
-    imagePrompt: null,
     stateChanges: {
-      castUpdates: speaker ? [{ id: speaker.id, warmthDelta: 2 }] : []
+      castUpdates: speaker ? [{ id: speaker.id, warmthDelta: 2, tensionDelta: -1 }] : []
     }
   };
 }
@@ -354,6 +425,17 @@ export function exportStoryMarkdown(state) {
   for (const m of state.messages) {
     if (m.role === 'user') {
       lines.push(`**${state.protagonist.name}:** ${m.text}`);
+    } else if (Array.isArray(m.blocks) && m.blocks.length) {
+      for (const b of m.blocks) {
+        if (b.type === 'speech') {
+          lines.push(`> **${b.name}:** ${b.line}`);
+        } else if (b.text) {
+          lines.push(b.text);
+        }
+      }
+      if (m.imagePrompt) {
+        lines.push(`*[Scene Visual Prompt: ${m.imagePrompt}]*`);
+      }
     } else {
       lines.push(m.text);
       if (Array.isArray(m.dialogue)) {

@@ -255,7 +255,7 @@ async function handleApi(req, res, requestUrl) {
       const systemPrompt = buildTurnSystemPrompt(gameState, playerInput, lengthMode);
       const messages = [
         { role: 'system', content: systemPrompt },
-        ...(Array.isArray(history) ? history.slice(-12) : []),
+        ...(Array.isArray(history) ? history.slice(-6) : []),
         { role: 'user', content: String(playerInput).slice(0, 2000) }
       ];
 
@@ -265,7 +265,7 @@ async function handleApi(req, res, requestUrl) {
         baseUrl: llm.baseUrl || '',
         model: llm.model || '',
         temperature: llm.temperature,
-        maxTokens: lengthMode === 'cinematic' ? 2400 : 1900,
+        maxTokens: lengthMode === 'cinematic' ? 1650 : lengthMode === 'crisp' ? 800 : 1200,
         messages
       });
 

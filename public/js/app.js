@@ -18,6 +18,7 @@ import {
   exportStoryMarkdown,
   getCastColor,
   loadSavedState,
+  normalizeTurnBlocks,
   runOfflineRpTurn,
   saveStoryState,
   snapshotForUndo
@@ -364,10 +365,25 @@ function renderLeftPanel() {
   const castList = $('castList');
   castList.innerHTML = '';
 
+  let hasRecentCastShift = false;
   for (const person of state.cast) {
     const color = getCastColor(state, person.id, person.name);
+    const delta = person.lastDelta && person.lastDelta.turn === state.turn ? person.lastDelta : null;
+    if (delta && (delta.warmth || delta.tension || delta.isNew)) {
+      hasRecentCastShift = true;
+    }
+
+    const wDeltaHtml =
+      delta && delta.warmth
+        ? `<span class="meter-delta ${delta.warmth > 0 ? 'pos' : 'neg'}">${delta.warmth > 0 ? '+' : ''}${delta.warmth}</span>`
+        : '';
+    const tDeltaHtml =
+      delta && delta.tension
+        ? `<span class="meter-delta ${delta.tension < 0 ? 'pos' : 'neg'}">${delta.tension > 0 ? '+' : ''}${delta.tension}</span>`
+        : '';
+
     const card = document.createElement('div');
-    card.className = `cast-item${person.present === false ? ' offscreen' : ''}`;
+    card.className = `cast-item${person.present === false ? ' offscreen' : ''}${delta ? ' just-updated' : ''}`;
     card.style.borderLeftColor = color;
     card.innerHTML = `
       <div class="cast-top">
@@ -375,16 +391,16 @@ function renderLeftPanel() {
           <span class="cast-color-dot"></span>
           <span class="cast-name"></span>
         </span>
-        <span class="cast-badge ${person.present === false ? 'away' : ''}">${person.present === false ? 'Off-screen' : 'Here'}</span>
+        <span class="cast-badge ${person.present === false ? 'away' : ''}">${delta?.isNew ? 'New' : person.present === false ? 'Off-screen' : 'Here'}</span>
       </div>
       <div class="cast-role"></div>
       <div class="cast-meters">
         <div>
-          <div class="meter-label"><span>Warmth</span><span>${person.warmth}%</span></div>
+          <div class="meter-label"><span>Warmth</span><span>${person.warmth}% ${wDeltaHtml}</span></div>
           <div class="meter-track"><div class="meter-fill warmth" style="width:${person.warmth}%"></div></div>
         </div>
         <div>
-          <div class="meter-label"><span>Tension</span><span>${person.tension}%</span></div>
+          <div class="meter-label"><span>Tension</span><span>${person.tension}% ${tDeltaHtml}</span></div>
           <div class="meter-track"><div class="meter-fill tension" style="width:${person.tension}%"></div></div>
         </div>
       </div>
@@ -398,6 +414,65 @@ function renderLeftPanel() {
     card.querySelector('.cast-impression').textContent = person.impression || '';
     castList.appendChild(card);
   }
+
+  const castBtn = $('mobileCastBtn');
+  if (castBtn) {
+    castBtn.classList.toggle('has-rel-update', hasRecentCastShift);
+    castBtn.textContent = hasRecentCastShift ? 'Cast •' : 'Cast';
+  }
+}
+
+function createDialogueBlockEl(d) {
+  const speakerColor = getCastColor(state, d.castId, d.name);
+  const db = document.createElement('div');
+  db.className = 'dialogue-block';
+  db.style.borderLeftColor = speakerColor;
+  const sp = document.createElement('div');
+  sp.className = 'dialogue-speaker';
+  sp.style.color = speakerColor;
+  sp.textContent = d.name || 'Someone';
+  const ln = document.createElement('div');
+  ln.className = 'dialogue-line';
+  ln.textContent = d.line;
+  db.append(sp, ln);
+  return db;
+}
+
+function buildRelChangeEl(deltaEvents) {
+  const strip = document.createElement('div');
+  strip.className = 'rel-changes-strip';
+  for (const ev of deltaEvents) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'rel-chip';
+    chip.title = 'Open Cast & Relationships';
+    chip.addEventListener('click', () => {
+      if (window.innerWidth <= 780) toggleCastDrawer();
+    });
+
+    const dot = document.createElement('span');
+    dot.className = 'cast-color-dot';
+    dot.style.background = ev.color || getCastColor(state, ev.castId, ev.name);
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'rel-chip-name';
+    nameSpan.textContent = ev.isNew ? `Met ${ev.name}` : ev.name;
+    chip.append(dot, nameSpan);
+
+    if (ev.warmthDelta) {
+      const wSpan = document.createElement('span');
+      wSpan.className = `rel-delta ${ev.warmthDelta > 0 ? 'pos' : 'neg'}`;
+      wSpan.textContent = `Warmth ${ev.warmthDelta > 0 ? '+' : ''}${ev.warmthDelta}`;
+      chip.appendChild(wSpan);
+    }
+    if (ev.tensionDelta) {
+      const tSpan = document.createElement('span');
+      tSpan.className = `rel-delta ${ev.tensionDelta < 0 ? 'pos' : 'neg'}`;
+      tSpan.textContent = `Tension ${ev.tensionDelta > 0 ? '+' : ''}${ev.tensionDelta}`;
+      chip.appendChild(tSpan);
+    }
+    strip.appendChild(chip);
+  }
+  return strip;
 }
 
 function renderFeed() {
@@ -420,35 +495,48 @@ function renderFeed() {
     head.append(author, tag);
     box.appendChild(head);
 
-    if (msg.text) {
-      const prose = document.createElement('div');
-      prose.className = 'msg-prose';
-      const paragraphs = String(msg.text).split(/\n\s*\n/).filter(Boolean);
-      for (const p of paragraphs) {
-        const pEl = document.createElement('p');
-        pEl.textContent = p.trim();
-        prose.appendChild(pEl);
+    if (Array.isArray(msg.blocks) && msg.blocks.length) {
+      const flow = document.createElement('div');
+      flow.className = 'msg-flow';
+      for (const blk of msg.blocks) {
+        if (blk.type === 'speech' && blk.line) {
+          flow.appendChild(createDialogueBlockEl(blk));
+        } else if (blk.text) {
+          const prose = document.createElement('div');
+          prose.className = 'msg-prose';
+          const paragraphs = String(blk.text).split(/\n\s*\n/).filter(Boolean);
+          for (const p of paragraphs) {
+            const pEl = document.createElement('p');
+            pEl.textContent = p.trim();
+            prose.appendChild(pEl);
+          }
+          flow.appendChild(prose);
+        }
       }
-      box.appendChild(prose);
+      box.appendChild(flow);
+    } else {
+      if (msg.text) {
+        const prose = document.createElement('div');
+        prose.className = 'msg-prose';
+        const paragraphs = String(msg.text).split(/\n\s*\n/).filter(Boolean);
+        for (const p of paragraphs) {
+          const pEl = document.createElement('p');
+          pEl.textContent = p.trim();
+          prose.appendChild(pEl);
+        }
+        box.appendChild(prose);
+      }
+
+      if (Array.isArray(msg.dialogue)) {
+        for (const d of msg.dialogue) {
+          if (!d?.line) continue;
+          box.appendChild(createDialogueBlockEl(d));
+        }
+      }
     }
 
-    if (Array.isArray(msg.dialogue)) {
-      for (const d of msg.dialogue) {
-        if (!d?.line) continue;
-        const speakerColor = getCastColor(state, d.castId, d.name);
-        const db = document.createElement('div');
-        db.className = 'dialogue-block';
-        db.style.borderLeftColor = speakerColor;
-        const sp = document.createElement('div');
-        sp.className = 'dialogue-speaker';
-        sp.style.color = speakerColor;
-        sp.textContent = d.name || 'Someone';
-        const ln = document.createElement('div');
-        ln.className = 'dialogue-line';
-        ln.textContent = d.line;
-        db.append(sp, ln);
-        box.appendChild(db);
-      }
+    if (Array.isArray(msg.deltaEvents) && msg.deltaEvents.length) {
+      box.appendChild(buildRelChangeEl(msg.deltaEvents));
     }
 
     if (msg.imageUrl || msg.imageLoading || msg.draftingPrompt) {
@@ -721,20 +809,7 @@ async function submitPlayerTurn(rawInput) {
   renderAll();
 
   try {
-    const history = state.messages
-      .slice(-13, -1)
-      .filter((m) => !m.isImageOnly && !m.isError && !String(m.id || '').startsWith('err_'))
-      .slice(-10)
-      .map((m) => ({
-        role: m.role === 'user' ? 'user' : 'assistant',
-        content: m.role === 'user'
-          ? m.text
-          : JSON.stringify({
-              narrative: m.text,
-              dialogue: m.dialogue || [],
-              options: m.options || state.options
-            })
-      }));
+    const history = buildSerializedHistory(state.messages.slice(0, -1), 6);
 
     let payload;
     let turnUsage = null;
@@ -776,13 +851,16 @@ async function submitPlayerTurn(rawInput) {
     }
 
     state.turn += 1;
-    applyStateChanges(state, payload.stateChanges || {}, payload);
+    const { deltaEvents } = applyStateChanges(state, payload.stateChanges || {}, payload);
+    const normalized = normalizeTurnBlocks(payload);
 
     state.messages.push({
       id: `gm_${Date.now().toString(36)}`,
       role: 'gm',
-      text: payload.narrative || 'The room shifts quietly around you.',
-      dialogue: Array.isArray(payload.dialogue) ? payload.dialogue : [],
+      blocks: normalized.blocks,
+      text: normalized.text || (normalized.blocks.length ? '' : 'The room shifts quietly around you.'),
+      dialogue: normalized.dialogue,
+      deltaEvents,
       imagePrompt: payload.imagePrompt || '',
       imageUrl: '',
       options: payload.options || state.options,
@@ -1032,22 +1110,26 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-function buildSerializedHistory() {
-  return state.messages
-    .slice(-11)
+function buildSerializedHistory(sourceMessages = state.messages, limit = 6) {
+  return (sourceMessages || [])
     .filter((m) => !m.isImageOnly && !m.isError && !String(m.id || '').startsWith('err_'))
-    .slice(-10)
-    .map((m) => ({
-      role: m.role === 'user' ? 'user' : 'assistant',
-      content:
-        m.role === 'user'
-          ? m.text
-          : JSON.stringify({
-              narrative: m.text,
-              dialogue: m.dialogue || [],
-              options: m.options || state.options
-            })
-    }));
+    .slice(-limit)
+    .map((m) => {
+      if (m.role === 'user') {
+        return { role: 'user', content: String(m.text || '').trim() };
+      }
+      if (Array.isArray(m.blocks) && m.blocks.length) {
+        const lines = m.blocks
+          .map((b) => (b.type === 'speech' ? `${b.name}: ${b.line}` : b.text))
+          .filter(Boolean);
+        return { role: 'assistant', content: lines.join('\n') };
+      }
+      const dlg = Array.isArray(m.dialogue) ? m.dialogue.map((d) => `${d.name}: ${d.line}`) : [];
+      return {
+        role: 'assistant',
+        content: [m.text, ...dlg].filter(Boolean).join('\n')
+      };
+    });
 }
 
 function setDevTab(tabName) {

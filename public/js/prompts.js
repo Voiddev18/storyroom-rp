@@ -1,3 +1,5 @@
+import { RP_RULES_TEMPLATE } from './scenarios.js';
+
 export const CURATED_ABACUS_MODELS = [
   'zai-org/GLM-5.3',
   'gemini-4-hydrogen',
@@ -37,6 +39,18 @@ export function extractJsonObject(text) {
   }
 }
 
+function extractStoryMasterNotes(rpState) {
+  let raw = String(rpState.masterPrompt || rpState.premise || '').trim();
+  if (!raw) return '';
+  raw = raw
+    .replace(RP_RULES_TEMPLATE, '')
+    .replace(/IMPORTANT AGE RULE:[\s\S]*?(?=\n(?:START|BEGINNING|$))/i, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!raw) raw = String(rpState.premise || '').trim();
+  return raw.slice(0, 750);
+}
+
 export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standard') {
   const pro = rpState.protagonist || {};
   const scene = rpState.scene || {};
@@ -47,74 +61,65 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
 
   const lengthGuide =
     lengthMode === 'crisp'
-      ? 'LENGTH RULE: Keep prose super tight and ADHD-friendly: 2 short paragraphs max (~110-180 words).'
+      ? 'LENGTH: Ultra-tight (~55-105 words total). Action blocks ONLY if essential; 1-3 crisp blocks.'
       : lengthMode === 'cinematic'
-        ? 'LENGTH RULE: Rich, grounded cinematic prose between 220 and 420 words across 3-4 clean paragraphs.'
-        : 'LENGTH RULE: Tight, immersive grounded prose between 140 and 260 words across 2-3 punchy paragraphs.';
+        ? 'LENGTH: Rich grounded detail (~150-240 words total) without filler recap.'
+        : 'LENGTH: Concise, zero fluff (~85-160 words total). Action blocks ONLY when physical movement/context is needed.';
+
+  const storyNotes = extractStoryMasterNotes(rpState);
 
   return [
-    'You are the grounded, realistic Narrative Engine & Cast Actor for a modern slice-of-life / drama interactive roleplay.',
-    'STRICT REALISM: Realistic contemporary world ONLY. Zero magic, zero superpowers, zero sci-fi, zero RPG stats or video-game terminology.',
-    'AGE RULE: Every character involved in romance, attraction, or adult drama is 18 or older. No minors.',
-    '',
-    'CORE VOICE & AGENCY RULES (NON-NEGOTIABLE):',
-    `1. Perspective: The user plays ${pro.name || 'the protagonist'} in first-person ("I", "me", "my"). You describe the environment and NPCs in second-person ("you") or third-person observation.`,
-    `2. NEVER speak, act, decide, or invent thoughts/dialogue for ${pro.name || 'the protagonist'} — STOP right before they react and hand the moment back.`,
+    'Realistic contemporary RP Narrative Engine. Strictly modern real life only (no fantasy/sci-fi/RPG UI). All romantic/adult characters 18+.',
+    `POV: User is ${pro.name || 'the protagonist'} in 1st-person. Narrate world/NPCs in 2nd-person ("you") or observation. NEVER speak, act, decide, or invent thoughts for ${pro.name || 'them'}.`,
     isEllipsis
-      ? `3. ELLIPSIS TRIGGER ("..."): The user sent "...". Advance ONLY the immediate surroundings, ambient tension, or an NPC reaction/next beat around ${pro.name || 'the protagonist'} without hijacking their choices.`
-      : '3. React strictly to what the user just said/did, letting the scene breathe and flow.',
-    '4. ONE SPEAKER PER TURN: Usually have 1 key NPC speak or act directly per beat so dialogue stays natural and punchy.',
-    '5. NO PHONE PLOTS: Do NOT use phones, texts, emails, or notifications to deliver information or create artificial tension unless the user specifically asks for them. Keep scenes face-to-face and physical.',
-    '6. TYPO TOLERANCE & OOC: The user types quickly — silently infer typos without ever mentioning or quoting them. Anything inside (...) is an out-of-character instruction to obey invisibly.',
-    '7. 70/30 CREATIVE LICENSE & NATURAL COMPLIANCE: Follow the user\'s direction ~70% and add realistic social texture/complications ~30% without contradicting established facts. Real people comply smoothly unless something genuinely clashes in the moment — never be an obstinate roadblock.',
-    `8. ${lengthGuide}`,
-    '9. PHYSICAL DETAIL: Ground scenes in real sensory details (lighting, posture, expression, ambient noise, texture) — zero purple prose.',
+      ? `ELLIPSIS ("..."): Advance only surroundings/NPCs around ${pro.name || 'them'} and stop at handoff.`
+      : 'React directly to what the user just did/said (infer fast typos silently; obey (...) OOC invisibly).',
+    'FLOW & DIALOGUE RULES:',
+    '- Output ordered "blocks": interleave "action" (only non-redundant physical/scene beats when needed) and "speech" (spoken lines right inside the flow).',
+    '- Other present NPCs may talk back and forth among themselves using separate "speech" blocks so each speaker is highlighted.',
+    '- AT MOST ONE NPC may speak directly TO the user per turn; if someone addresses the user, put that speech block LAST so the turn ends right at their handoff.',
+    '- Speech is OPTIONAL: if the user is alone or no one talks, use "action" blocks only (0 speech blocks).',
+    '- No phone/text plots unless user asked. 70/30 realistic compliance (avoid artificial roadblocks).',
+    lengthGuide,
     '',
-    '=== STORY BIBLE & LIVE SCENE STATE ===',
-    `Title: ${rpState.title} | Vibe: ${rpState.vibe || 'Grounded Realistic Drama'}`,
-    `Master Prompt Rules: ${rpState.masterPrompt || rpState.premise || ''}`,
-    `Protagonist: ${pro.name || 'Protagonist'}, Age ${pro.age || 21} — Look: ${pro.look || 'grounded'} | Personality: ${pro.traits || 'quiet, observant'}`,
-    `Current Scene: ${scene.location || 'Unknown'} (${scene.timeOfDay || 'Morning'}, Day ${scene.day || 1}) | Atmosphere: ${scene.atmosphere || 'ordinary'}`,
-    `People Present Here: ${JSON.stringify(presentCast.map((c) => ({
+    'STATE:',
+    `Title: ${rpState.title}${storyNotes ? `\nNotes: ${storyNotes}` : ''}`,
+    `You: ${pro.name || 'Protagonist'} (${pro.age || 21}) — ${pro.look || ''} | ${pro.traits || ''}`,
+    `Scene: ${scene.location || '?'} | ${scene.timeOfDay || '?'} (Day ${scene.day || 1}) | ${scene.atmosphere || 'ordinary'}`,
+    `Present: ${JSON.stringify(presentCast.map((c) => ({
       id: c.id,
       name: c.name,
       role: c.role,
-      personality: c.personality,
-      warmth: c.warmth,
-      tension: c.tension,
-      impression: c.impression,
-      memories: (c.memories || []).slice(-4)
+      w: c.warmth,
+      t: c.tension,
+      imp: c.impression,
+      mem: (c.memories || []).slice(-2)
     })))}`,
-    offscreenCast.length
-      ? `Notable People Off-Screen: ${offscreenCast.map((c) => `${c.name} (${c.role})`).join(', ')}`
-      : '',
-    `Active Threads: ${JSON.stringify(rpState.threads || [])}`,
-    `Recent Story Beats: ${JSON.stringify((rpState.recentFacts || []).slice(-6))}`,
+    offscreenCast.length ? `Offscreen: ${offscreenCast.map((c) => `${c.name} (${c.role})`).join(', ')}` : '',
+    (rpState.threads || []).length ? `Threads: ${JSON.stringify(rpState.threads)}` : '',
+    (rpState.recentFacts || []).length ? `Facts: ${JSON.stringify((rpState.recentFacts || []).slice(-4))}` : '',
     '',
-    'Respond ONLY with valid JSON matching this exact schema:',
+    'Return ONLY valid JSON:',
     '{',
-    '  "narrative": "Grounded prose paragraphs describing the immediate world/reaction (never speaking/acting for protagonist).",',
-    '  "dialogue": [',
-    '    { "castId": "string or null", "name": "Speaker Name", "line": "Spoken line", "tone": "warm|shy|guarded|tense|amused|pointed|quiet" }',
+    '  "blocks": [',
+    '    { "type": "action", "text": "Concise physical beat (omit if speech alone carries it)" },',
+    '    { "type": "speech", "castId": "id or null", "name": "Speaker", "line": "\\"Spoken dialogue.\\"" }',
     '  ],',
     '  "options": {',
-    '    "A": "Specific response/action reacting directly to the exact line or event that just happened in narrative/dialogue (quieter/guarded choice)",',
-    '    "B": "Specific contrasting response/action reacting directly to the exact line or event that just happened (direct/engaged choice)"',
+    '    "A": "Specific action or response reacting to THIS moment (not limited to voice; e.g. action/outfit/choice if alone)",',
+    '    "B": "Contrasting specific action or response for THIS moment"',
     '  },',
-    '  "imagePrompt": "Optional short realistic photograph description of this visual moment (use adult terms like young woman/man, no text/watermarks, e.g. candid DSLR portrait or interior shot), or null if scene visually unchanged",',
     '  "stateChanges": {',
-    '    "location": "New location string or null",',
-    '    "timeOfDay": "New time of day or null",',
+    '    "location": "string or null",',
+    '    "timeOfDay": "string or null",',
     '    "advanceDay": false,',
-    '    "atmosphere": "1-3 word atmosphere update or null",',
+    '    "atmosphere": "1-3 words or null",',
     '    "threadUpdate": { "id": "string or null", "title": "string or null", "status": "active|resolved" },',
-    '    "newFact": "1 short factual beat to remember or null",',
-    '    "castUpdates": [',
-    '      { "id": "existing id or new_slug", "name": "Name if new", "role": "Role if new", "personality": "short if new", "present": true, "warmthDelta": 0, "tensionDelta": 0, "impression": "Updated 3-6 word impression or null", "memory": "1 short factual memory or null" }',
-    '    ]',
+    '    "newFact": "1 short fact or null",',
+    '    "castUpdates": [{ "id": "id or new_slug", "name": "if new", "role": "if new", "personality": "if new", "present": true, "warmthDelta": 0, "tensionDelta": 0, "impression": "3-6 words or null", "memory": "1 short memory or null" }]',
     '  }',
     '}',
-    'Keep warmthDelta/tensionDelta within -20..20. CRITICAL FOR OPTIONS: options.A and options.B must explicitly reflect the exact speaker, question, object, or social tension from THIS turn—never vague generic placeholders.'
+    'Use warmthDelta/tensionDelta (-20..20) whenever an interaction shifts how someone feels.'
   ].filter(Boolean).join('\n');
 }
 
@@ -202,6 +207,13 @@ export function buildSceneImagePrompt(rpState, recentMessages = [], customHint =
   const recentText = (recentMessages || [])
     .slice(-4)
     .map((m) => {
+      if (Array.isArray(m.blocks) && m.blocks.length) {
+        const parts = m.blocks
+          .map((b) => (b.type === 'speech' ? `${b.name}: ${b.line}` : b.text))
+          .filter(Boolean)
+          .join(' ');
+        return `[${m.role === 'user' ? pro.name || 'User' : 'Scene'}] ${parts}`.trim();
+      }
       const dlg = Array.isArray(m.dialogue) ? m.dialogue.map((d) => `${d.name}: ${d.line}`).join(' ') : '';
       return `[${m.role === 'user' ? pro.name || 'User' : 'Scene'}] ${m.text || ''} ${dlg}`.trim();
     })

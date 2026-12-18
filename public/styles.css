@@ -526,6 +526,76 @@ html, body {
 .meter-fill {
   height: 100%;
   border-radius: 999px;
+  transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.meter-delta {
+  font-weight: 700;
+  font-size: 10px;
+  margin-left: 3px;
+}
+
+.meter-delta.pos,
+.rel-delta.pos {
+  color: #4ade80;
+}
+
+.meter-delta.neg,
+.rel-delta.neg {
+  color: var(--rose);
+}
+
+.cast-item.just-updated {
+  box-shadow: 0 0 0 1px rgba(115, 218, 202, 0.35), 0 4px 14px rgba(115, 218, 202, 0.08);
+}
+
+.compact-top-btn.has-rel-update {
+  border-color: rgba(74, 222, 128, 0.65) !important;
+  color: #b9f6ca !important;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.22);
+}
+
+.msg-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.msg-flow .dialogue-block {
+  margin-top: 0;
+}
+
+.rel-changes-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.rel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(15, 17, 22, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rel-chip:hover {
+  border-color: var(--accent);
+}
+
+.rel-chip-name {
+  font-weight: 600;
+}
+
+.rel-delta {
+  font-weight: 700;
 }
 
 .meter-fill.warmth {
