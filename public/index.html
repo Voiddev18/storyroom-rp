@@ -23,11 +23,6 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="pill-btn engine-pill" id="engineStatusBtn" title="Model &amp; provider settings" type="button">
-          <span class="dot" id="engineDot"></span>
-          <span id="engineStatusText">Connecting...</span>
-        </button>
-
         <button class="btn secondary pill-top-btn" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
 
         <div class="menu-wrap">
@@ -47,14 +42,19 @@
               </div>
             </div>
             <div class="menu-sep"></div>
-            <button class="menu-item mobile-only" id="menuCastBtn" type="button">People &amp; Scene</button>
             <button class="menu-item" id="menuPromptBtn" type="button">Copyable Prompt</button>
             <button class="menu-item" id="menuBrainstormBtn" type="button">Brainstorm &amp; New Story</button>
             <div class="menu-sep"></div>
             <button class="menu-item" id="menuBackupBtn" type="button">Backup Current Story</button>
             <button class="menu-item" id="menuSavesBtn" type="button">Saved Roleplays</button>
             <button class="menu-item" id="menuPresetsBtn" type="button">Stories &amp; Presets</button>
-            <button class="menu-item" id="menuSettingsBtn" type="button">Model Settings</button>
+            <button class="menu-item menu-item-split" id="menuSettingsBtn" type="button">
+              <span>Model Settings</span>
+              <span class="menu-item-engine">
+                <span class="dot" id="engineDot"></span>
+                <span id="engineStatusText">Connecting...</span>
+              </span>
+            </button>
             <button class="menu-item" id="menuDevBtn" type="button">Dev Inspector</button>
             <button class="menu-item" id="menuExportBtn" type="button">Export Markdown</button>
           </div>
@@ -363,14 +363,6 @@
       <select id="imageQualitySelect">
         <option value="hd">HD — FLUX.2 Klein 4B (~100 images/day free)</option>
         <option value="ultra">Ultra — FLUX.2 Klein 9B (~7 images/day free)</option>
-      </select>
-
-      <label class="field-label" for="fontSizeSelect">Story Text Size</label>
-      <select id="fontSizeSelect">
-        <option value="sm">Small (Compact)</option>
-        <option value="md">Medium (Default)</option>
-        <option value="lg">Large (Easy Reading)</option>
-        <option value="xl">Extra Large</option>
       </select>
 
       <div class="modal-actions" style="justify-content:space-between;">

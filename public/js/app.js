@@ -71,8 +71,6 @@ function applyFontSize(sizeKey) {
   document.querySelectorAll('.font-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.fontSize === key);
   });
-  const sel = $('fontSizeSelect');
-  if (sel) sel.value = key;
 }
 
 let settings = loadSettings();
@@ -198,6 +196,8 @@ function getActiveLlmConfig() {
 function updateEngineBadge() {
   const dot = $('engineDot');
   const txt = $('engineStatusText');
+  const settingsBtn = $('menuSettingsBtn');
+  if (!dot || !txt) return;
   dot.classList.remove('ok', 'warn');
 
   if (settings.provider === 'offline') {
@@ -212,7 +212,7 @@ function updateEngineBadge() {
       const fullModel = settings.abacusModel || 'zai-org/GLM-5.3';
       const shortName = fullModel.split('/').pop();
       txt.textContent = `A · ${shortName}`;
-      $('engineStatusBtn').title = `Abacus AI: ${fullModel}`;
+      if (settingsBtn) settingsBtn.title = `Abacus AI: ${fullModel}`;
     } else {
       dot.classList.add('warn');
       txt.textContent = 'Abacus Key';
@@ -222,7 +222,7 @@ function updateEngineBadge() {
     const fullModel = settings.groqModel || settings.model || 'openai/gpt-oss-120b';
     const shortName = fullModel.split('/').pop();
     txt.textContent = `G · ${shortName}`;
-    $('engineStatusBtn').title = `Groq Cloud: ${fullModel}`;
+    if (settingsBtn) settingsBtn.title = `Groq Cloud: ${fullModel}`;
   } else {
     dot.classList.add('warn');
     txt.textContent = 'Groq Key';
@@ -1245,7 +1245,6 @@ function syncSettingsModal() {
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
   $('lmModelInput').value = settings.lmModel || 'local-model';
   $('imageQualitySelect').value = settings.imageQuality || 'hd';
-  $('fontSizeSelect').value = settings.fontSize || 'md';
   const isLocalhost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   $('copyPhoneLinkBtn').classList.toggle('hidden', !(isLocalhost && (hasEnvGroqKey || settings.apiKey)));
   toggleProviderFields();
@@ -1770,14 +1769,9 @@ function bindEvents() {
 
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.menu-wrap')) closeMenuDropdown();
-    if (!e.target.closest('#leftDrawer') && !e.target.closest('#mobileCastBtn') && !e.target.closest('#menuCastBtn')) {
+    if (!e.target.closest('#leftDrawer') && !e.target.closest('#mobileCastBtn')) {
       $('workspace').classList.remove('cast-open');
     }
-  });
-
-  $('menuCastBtn').addEventListener('click', () => {
-    closeMenuDropdown();
-    toggleCastDrawer();
   });
 
   $('menuPromptBtn').addEventListener('click', () => {
@@ -1908,11 +1902,6 @@ function bindEvents() {
     launchCustomWorldFromPrompt($('pasteCustomPrompt').value);
   });
 
-  $('engineStatusBtn').addEventListener('click', () => {
-    syncSettingsModal();
-    openModal('settingsModal');
-  });
-
   $('providerSelect').addEventListener('change', toggleProviderFields);
 
   $('copyPhoneLinkBtn').addEventListener('click', async () => {
@@ -1983,8 +1972,6 @@ function bindEvents() {
     settings.provider = provider;
     settings.manualProvider = true;
     settings.imageQuality = $('imageQualitySelect').value || 'hd';
-    settings.fontSize = $('fontSizeSelect').value || 'md';
-    applyFontSize(settings.fontSize);
     if (provider === 'abacus') {
       settings.abacusModel = $('abacusModelSelect').value;
       settings.abacusApiKey = $('abacusApiKeyInput').value.trim();

@@ -287,6 +287,32 @@ html, body {
   background: var(--card-2);
 }
 
+.menu-item-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.menu-item-engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 110px;
+}
+
+.menu-item-engine #engineStatusText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-dropdown {
+  width: 245px;
+}
+
 .menu-sep {
   height: 1px;
   background: var(--border);
@@ -382,14 +408,24 @@ html, body {
 .collapse-title-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.collapse-title-wrap .muted-small {
+  margin: 0 !important;
+  line-height: 1.25;
+}
+
+.collapse-title-wrap .tag {
+  line-height: 1.2;
 }
 
 .collapse-title {
   font-size: 13.5px;
   font-weight: 650;
+  line-height: 1.25;
 }
 
 .collapse-chevron {
