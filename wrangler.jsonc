@@ -1,9 +1,21 @@
 {
   "name": "storyroom-rp",
   "main": "src/worker.js",
-  "compatibility_date": "2026-12-01",
+  "compatibility_date": "2026-12-18",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
-  }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SAVES_KV",
+      "id": "fe6ef400a3e84971847f4ce3e7ee4c85"
+    }
+  ]
 }
