@@ -100,9 +100,40 @@ export function buildImageUrl(prompt, seed = null, quality = 'hd') {
   return `/api/image?prompt=${encodeURIComponent(clean)}&width=1024&height=680&quality=${encodeURIComponent(quality)}&seed=${s}`;
 }
 
+export function ensureProtagonistStats(state) {
+  if (!state?.protagonist) return null;
+  if (!state.protagonist.stats || typeof state.protagonist.stats !== 'object') {
+    const id = state.scenarioId || '';
+    state.protagonist.stats = id === 'bailey_inheritance'
+      ? { health: 88, mood: 58, energy: 76, social: 24, money: 38, status: 'Working-class · Scholarship', extras: [{ name: 'GPA', value: '4.0' }] }
+      : { health: 86, mood: 68, energy: 80, social: 40, money: 120, status: 'Ordinary', extras: [] };
+  } else {
+    const s = state.protagonist.stats;
+    if (typeof s.health !== 'number') s.health = 85;
+    if (typeof s.mood !== 'number') s.mood = 68;
+    if (typeof s.energy !== 'number') s.energy = 80;
+    if (typeof s.social !== 'number') s.social = 35;
+    if (typeof s.money !== 'number') s.money = 100;
+    if (!s.status) s.status = 'Ordinary';
+    if (!Array.isArray(s.extras)) s.extras = [];
+  }
+  if (Array.isArray(state.cast)) {
+    for (const c of state.cast) {
+      if (c.met === undefined) {
+        c.met = c.id === 'c_executor' ? false : c.present !== false;
+      }
+      if (!c.status && c.id === 'c_claire' && state.scenarioId === 'bailey_inheritance') c.status = 'Wealthy Elite';
+      if (!c.status && c.id === 'c_mr_miller' && state.scenarioId === 'bailey_inheritance') c.status = 'Faculty';
+      if (!c.status && c.id === 'c_executor' && state.scenarioId === 'bailey_inheritance') c.status = 'Upper Class · Counsel';
+    }
+  }
+  return state.protagonist.stats;
+}
+
 export function buildStateFromTemplate(template) {
   const sc = template.scene || {};
   const pro = template.protagonist || {};
+  const proStats = pro.stats || {};
   return {
     scenarioId: template.id || 'custom',
     title: template.title || 'Untitled Story',
@@ -114,7 +145,16 @@ export function buildStateFromTemplate(template) {
       name: pro.name || 'Paige',
       age: Number(pro.age || 21),
       look: pro.look || 'Everyday casual outfit, natural realism',
-      traits: pro.traits || 'Shy, observant, genuine'
+      traits: pro.traits || 'Shy, observant, genuine',
+      stats: {
+        health: clamp(Number(proStats.health ?? 86), 0, 100),
+        mood: clamp(Number(proStats.mood ?? 68), 0, 100),
+        energy: clamp(Number(proStats.energy ?? 80), 0, 100),
+        social: clamp(Number(proStats.social ?? 40), 0, 100),
+        money: Number(proStats.money ?? 120),
+        status: proStats.status || 'Ordinary',
+        extras: Array.isArray(proStats.extras) ? proStats.extras.map((e) => ({ ...e })) : []
+      }
     },
     scene: {
       location: sc.location || 'Neighborhood Cafe',
@@ -127,6 +167,8 @@ export function buildStateFromTemplate(template) {
       name: c.name || `Character ${idx + 1}`,
       role: c.role || 'Acquaintance',
       personality: c.personality || 'Grounded, realistic',
+      status: c.status || '',
+      met: c.met !== undefined ? Boolean(c.met) : c.present !== false,
       color: c.color || CAST_PALETTE[idx % CAST_PALETTE.length],
       warmth: clamp(Number(c.warmth ?? 45), 0, 100),
       tension: clamp(Number(c.tension ?? 25), 0, 100),
@@ -309,6 +351,8 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
           name: cu.name,
           role: cu.role || 'Someone in the room',
           personality: cu.personality || 'Grounded, realistic',
+          status: cu.status || '',
+          met: true,
           color: CAST_PALETTE[state.cast.length % CAST_PALETTE.length],
           warmth: 45,
           tension: 25,
@@ -321,6 +365,10 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
       }
       if (!person) continue;
       if (typeof cu.present === 'boolean') person.present = cu.present;
+      if (cu.status) person.status = String(cu.status).slice(0, 40);
+      if (cu.met === true || cu.present === true || cu.warmthDelta || cu.tensionDelta) {
+        person.met = true;
+      }
 
       let wDelta = 0;
       if (typeof cu.warmthDelta === 'number' && cu.warmthDelta !== 0) {
@@ -350,6 +398,7 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
           isNew
         };
         deltaEvents.push({
+          type: 'cast',
           castId: person.id,
           name: person.name,
           color: person.color || getCastColor(state, person.id, person.name),
@@ -361,6 +410,53 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
         });
       }
     }
+  }
+
+  if (changes.player && typeof changes.player === 'object') {
+    const pStats = ensureProtagonistStats(state);
+    const p = changes.player;
+    const pDelta = { turn: state.turn, health: 0, mood: 0, energy: 0, social: 0, money: 0 };
+    const meterMap = [
+      ['healthDelta', 'health', 'Health'],
+      ['moodDelta', 'mood', 'Mood'],
+      ['energyDelta', 'energy', 'Energy'],
+      ['socialDelta', 'social', 'Social']
+    ];
+    for (const [dKey, key, label] of meterMap) {
+      const val = Number(p[dKey] || 0);
+      if (!Number.isNaN(val) && val !== 0) {
+        const prev = pStats[key];
+        pStats[key] = clamp(prev + clamp(Math.round(val), -25, 25), 0, 100);
+        const diff = pStats[key] - prev;
+        if (diff !== 0) {
+          pDelta[key] = diff;
+          deltaEvents.push({ type: 'player', stat: label, delta: diff });
+        }
+      }
+    }
+    const mDelta = Number(p.moneyDelta || 0);
+    if (!Number.isNaN(mDelta) && mDelta !== 0) {
+      pStats.money = Math.round((Number(pStats.money || 0) + mDelta) * 100) / 100;
+      pDelta.money = mDelta;
+      deltaEvents.push({ type: 'player', stat: 'Money', delta: mDelta, isMoney: true });
+    }
+    if (p.status && String(p.status).trim()) {
+      pStats.status = String(p.status).trim().slice(0, 48);
+      deltaEvents.push({ type: 'player', stat: 'Status', text: pStats.status });
+    }
+    if (p.extra && p.extra.name && p.extra.value !== undefined) {
+      const eName = String(p.extra.name).trim().slice(0, 24);
+      const eVal = String(p.extra.value).trim().slice(0, 24);
+      if (eName && eVal) {
+        const idx = pStats.extras.findIndex((x) => x.name.toLowerCase() === eName.toLowerCase());
+        if (idx >= 0) pStats.extras[idx].value = eVal;
+        else {
+          pStats.extras.push({ name: eName, value: eVal });
+          if (pStats.extras.length > 5) pStats.extras.shift();
+        }
+      }
+    }
+    state.protagonist.lastStatDelta = pDelta;
   }
 
   if (changes.newFact) {

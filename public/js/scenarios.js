@@ -16,7 +16,16 @@ export const PRESET_SCENARIOS = [
       name: 'Bailey',
       age: 18,
       look: '5\'6", clear warm skin, dark wavy hair pulled back loosely, worn gray cardigan over faded jeans',
-      traits: 'Shy, observant, quietly brilliant, keeps her head down and avoids drama'
+      traits: 'Shy, observant, quietly brilliant, keeps her head down and avoids drama',
+      stats: {
+        health: 88,
+        mood: 58,
+        energy: 76,
+        social: 24,
+        money: 38,
+        status: 'Working-class · Scholarship',
+        extras: [{ name: 'GPA', value: '4.0' }]
+      }
     },
     scene: {
       location: 'Oakridge Prep — Third-Floor Humanities Hallway',
@@ -32,6 +41,8 @@ export const PRESET_SCENARIOS = [
         personality: 'Polished, condescending in subtle ways, obsessed with family status and appearances',
         warmth: 20,
         tension: 65,
+        status: 'Wealthy Elite',
+        met: true,
         impression: 'Thinks you are invisible or charity-case quiet',
         present: true,
         memories: ['Made a quiet smirk at your thrifted backpack earlier this week.']
@@ -43,6 +54,8 @@ export const PRESET_SCENARIOS = [
         personality: 'Dry, attentive, notices who actually did the reading',
         warmth: 58,
         tension: 15,
+        status: 'Faculty',
+        met: true,
         impression: 'Quietly respects your essays',
         present: true,
         memories: ['Wrote "sharpest analysis in the room" in the margin of your last paper.']
@@ -53,7 +66,9 @@ export const PRESET_SCENARIOS = [
         role: 'Estate attorney (off-screen)',
         personality: 'Measured, punctual, carries paperwork that upends entire households',
         warmth: 50,
-        tension: 40,
+        tension: 20,
+        status: 'Upper Class · Estate Counsel',
+        met: false,
         impression: 'Has a sealed file with your birth name on it',
         present: false,
         memories: ['Scheduled an unannounced afternoon visit to the house.']
@@ -95,7 +110,16 @@ START: An ordinary morning outside class before the first bell rings.`,
       name: 'Paige',
       age: 22,
       look: '5\'10", long dark hair, clear blue eyes, fitted black knit turtleneck and tailored slacks',
-      traits: 'Shy, soft-spoken, brilliant, prefers precision over loudness'
+      traits: 'Shy, soft-spoken, brilliant, prefers precision over loudness',
+      stats: {
+        health: 90,
+        mood: 66,
+        energy: 74,
+        social: 48,
+        money: 420,
+        status: 'Grad Stipend · Respected',
+        extras: [{ name: 'Standing', value: 'Honors TA' }]
+      }
     },
     scene: {
       location: 'Alder Hall — Lecture Room 204',
@@ -111,6 +135,8 @@ START: An ordinary morning outside class before the first bell rings.`,
         personality: 'Brisk, chronically overbooked, drops responsibility onto whoever can handle it',
         warmth: 55,
         tension: 30,
+        status: 'Tenured Chair',
+        met: true,
         impression: 'Knows you outscored every applicant, assumes you can swim',
         present: true,
         memories: ['Trusted you with the honors seminar syllabus three days ago.']
@@ -122,6 +148,8 @@ START: An ordinary morning outside class before the first bell rings.`,
         personality: 'Observant, calm, never raises his hand lightly',
         warmth: 50,
         tension: 42,
+        status: 'Senior Undergrad',
+        met: true,
         impression: 'Watching closely when you take the lectern',
         present: true,
         memories: ['Noticed you walk in two minutes early carrying a single yellow legal pad.']
@@ -133,6 +161,8 @@ START: An ordinary morning outside class before the first bell rings.`,
         personality: 'Loudly credentialed, still bitter he didn\'t get the honors section',
         warmth: 25,
         tension: 60,
+        status: 'Rival Grad TA',
+        met: true,
         impression: 'Waiting for you to stumble in front of Dr. Halloway',
         present: false,
         memories: ['Made a passive remark in the grad lounge about "skipping the line."']
@@ -174,7 +204,16 @@ BEGINNING: Begin right as Paige walks into Lecture Room 204 for her first sessio
       name: 'Paige',
       age: 21,
       look: '5\'8", Mediterranean olive tone, athletic build, messy high bun, canvas apron over a dark tee',
-      traits: 'Low-key, grounded, dry quiet humor, unbothered until someone genuinely matters'
+      traits: 'Low-key, grounded, dry quiet humor, unbothered until someone genuinely matters',
+      stats: {
+        health: 94,
+        mood: 74,
+        energy: 78,
+        social: 52,
+        money: 640,
+        status: 'Hourly Barista · Independent',
+        extras: [{ name: 'Fitness', value: '88%' }]
+      }
     },
     scene: {
       location: 'Press & Pulp — Corner Counter on 9th Ave',
@@ -190,6 +229,8 @@ BEGINNING: Begin right as Paige walks into Lecture Room 204 for her first sessio
         personality: 'Effortlessly magnetic, slightly distracted by her loud crew, genuinely fond of you',
         warmth: 72,
         tension: 48,
+        status: 'Rising Influencer',
+        met: true,
         impression: 'Always lights up seeing you—though her friends crowd around her',
         present: true,
         memories: ['Used to grab late-night diner fries with you before her channel took off.']
@@ -201,6 +242,8 @@ BEGINNING: Begin right as Paige walks into Lecture Room 204 for her first sessio
         personality: 'Easygoing, protective like an older cousin, hates noisy influencers blocking the door',
         warmth: 75,
         tension: 10,
+        status: 'Small Business Owner',
+        met: true,
         impression: 'Counts on you to keep the closing shift sane',
         present: true,
         memories: ['Let you keep your gym duffle behind the cold-press fridge.']

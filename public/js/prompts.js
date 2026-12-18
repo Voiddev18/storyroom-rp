@@ -53,6 +53,7 @@ function extractStoryMasterNotes(rpState) {
 
 export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standard') {
   const pro = rpState.protagonist || {};
+  const st = pro.stats || {};
   const scene = rpState.scene || {};
   const cast = rpState.cast || [];
   const presentCast = cast.filter((c) => c.present !== false);
@@ -67,6 +68,10 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
         : 'LENGTH: Concise, zero fluff (~85-160 words total). Action blocks ONLY when physical movement/context is needed.';
 
   const storyNotes = extractStoryMasterNotes(rpState);
+  const extrasText = Array.isArray(st.extras) && st.extras.length
+    ? ' | ' + st.extras.map((e) => `${e.name}:${e.value}`).join(', ')
+    : '';
+  const statsLine = `Stats: HP ${st.health ?? 85} Mood ${st.mood ?? 68} Energy ${st.energy ?? 80} Social ${st.social ?? 30} $${st.money ?? 50} (${st.status || 'Ordinary'})${extrasText}`;
 
   return [
     'Realistic contemporary RP Narrative Engine. Strictly modern real life only (no fantasy/sci-fi/RPG UI). All romantic/adult characters 18+.',
@@ -85,17 +90,19 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     'STATE:',
     `Title: ${rpState.title}${storyNotes ? `\nNotes: ${storyNotes}` : ''}`,
     `You: ${pro.name || 'Protagonist'} (${pro.age || 21}) — ${pro.look || ''} | ${pro.traits || ''}`,
+    statsLine,
     `Scene: ${scene.location || '?'} | ${scene.timeOfDay || '?'} (Day ${scene.day || 1}) | ${scene.atmosphere || 'ordinary'}`,
     `Present: ${JSON.stringify(presentCast.map((c) => ({
       id: c.id,
       name: c.name,
       role: c.role,
+      status: c.status || undefined,
       w: c.warmth,
       t: c.tension,
       imp: c.impression,
       mem: (c.memories || []).slice(-2)
     })))}`,
-    offscreenCast.length ? `Offscreen: ${offscreenCast.map((c) => `${c.name} (${c.role})`).join(', ')}` : '',
+    offscreenCast.length ? `Offscreen: ${offscreenCast.map((c) => `${c.name} (${c.role}${c.met === false ? ', unmet' : ''})`).join(', ')}` : '',
     (rpState.threads || []).length ? `Threads: ${JSON.stringify(rpState.threads)}` : '',
     (rpState.recentFacts || []).length ? `Facts: ${JSON.stringify((rpState.recentFacts || []).slice(-4))}` : '',
     '',
@@ -116,10 +123,11 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    "atmosphere": "1-3 words or null",',
     '    "threadUpdate": { "id": "string or null", "title": "string or null", "status": "active|resolved" },',
     '    "newFact": "1 short fact or null",',
-    '    "castUpdates": [{ "id": "id or new_slug", "name": "if new", "role": "if new", "personality": "if new", "present": true, "warmthDelta": 0, "tensionDelta": 0, "impression": "3-6 words or null", "memory": "1 short memory or null" }]',
+    '    "player": { "healthDelta": 0, "moodDelta": 0, "energyDelta": 0, "socialDelta": 0, "moneyDelta": 0, "status": "only if changed", "extra": { "name": "optional stat", "value": "val" } },',
+    '    "castUpdates": [{ "id": "id or new_slug", "name": "if new", "role": "if new", "status": "if new/changed", "present": true, "warmthDelta": 0, "tensionDelta": 0, "impression": "3-6 words or null", "memory": "1 short memory or null" }]',
     '  }',
     '}',
-    'Use warmthDelta/tensionDelta (-20..20) whenever an interaction shifts how someone feels.'
+    'SCORING RULES (CRITICAL): w=Warmth TOWARD YOU (0-100): MUST go NEGATIVE (-2..-12) if an NPC is annoyed, embarrassed, resentful, guarded, or challenged—even if they concede a point; go POSITIVE only on genuine liking/trust/respect. t=Tension BETWEEN you & NPC (0-100): UP (+) when friction/embarrassment/hostility rises, DOWN (-) only when air genuinely relaxes. Only include changed fields inside stateChanges.player to save tokens.'
   ].filter(Boolean).join('\n');
 }
 

@@ -15,6 +15,7 @@ import {
   buildStateFromTemplate,
   createNewStoryState,
   createOfflineIdeaFallback,
+  ensureProtagonistStats,
   exportStoryMarkdown,
   getCastColor,
   loadSavedState,
@@ -325,11 +326,24 @@ async function syncFromCloudLive(showNotify = false) {
     lastAutosaveLabel = 'Synced';
     lastCloudSyncAt = Date.now();
     renderAll(false);
+    scrollFeedToBottom();
     if (showNotify) showToast(`Synced: ${state.title}`);
     return true;
   } catch {
     return false;
   }
+}
+
+function scrollFeedToBottom() {
+  const feed = $('storyFeed');
+  if (!feed) return;
+  feed.scrollTop = feed.scrollHeight;
+  requestAnimationFrame(() => {
+    feed.scrollTop = feed.scrollHeight;
+    setTimeout(() => {
+      feed.scrollTop = feed.scrollHeight;
+    }, 60);
+  });
 }
 
 function renderAll(triggerAutosave = true) {
@@ -348,6 +362,7 @@ function renderAll(triggerAutosave = true) {
 
 function renderLeftPanel() {
   const pro = state.protagonist;
+  const pStats = ensureProtagonistStats(state);
   const sc = state.scene;
   const autoTag = lastAutosaveLabel ? ` · ${lastAutosaveLabel}` : '';
   $('storyTitleLine').textContent = state.title || 'Untitled Story';
@@ -357,6 +372,47 @@ function renderLeftPanel() {
   $('proLookText').textContent = pro.look;
   $('proTraitsText').textContent = pro.traits;
 
+  const pStatsWrap = $('proStatsWrap');
+  if (pStatsWrap && pStats) {
+    const pDelta = pro.lastStatDelta && pro.lastStatDelta.turn === state.turn ? pro.lastStatDelta : null;
+    const fmtDelta = (val, isMoney = false) => {
+      if (!val) return '';
+      const cls = val > 0 ? 'pos' : 'neg';
+      const label = isMoney ? `${val > 0 ? '+' : '-'}$${Math.abs(val)}` : `${val > 0 ? '+' : ''}${val}`;
+      return `<span class="meter-delta ${cls}">${label}</span>`;
+    };
+    const extrasHtml = (pStats.extras || []).length
+      ? `<div class="pro-extras-row">${pStats.extras
+          .map((ex) => `<span class="pro-extra-chip">${escapeHtml(ex.name)}: <strong>${escapeHtml(ex.value)}</strong></span>`)
+          .join('')}</div>`
+      : '';
+    pStatsWrap.innerHTML = `
+      <div class="pro-status-bar">
+        <span class="pro-money-pill">$${Number(pStats.money || 0).toLocaleString()} ${fmtDelta(pDelta?.money, true)}</span>
+        <span class="pro-tier-pill">${escapeHtml(pStats.status || 'Ordinary')}</span>
+      </div>
+      <div class="pro-bars-grid">
+        <div>
+          <div class="meter-label"><span>Health</span><span>${pStats.health}% ${fmtDelta(pDelta?.health)}</span></div>
+          <div class="meter-track"><div class="meter-fill health" style="width:${pStats.health}%"></div></div>
+        </div>
+        <div>
+          <div class="meter-label"><span>Mood</span><span>${pStats.mood}% ${fmtDelta(pDelta?.mood)}</span></div>
+          <div class="meter-track"><div class="meter-fill mood" style="width:${pStats.mood}%"></div></div>
+        </div>
+        <div>
+          <div class="meter-label"><span>Energy</span><span>${pStats.energy}% ${fmtDelta(pDelta?.energy)}</span></div>
+          <div class="meter-track"><div class="meter-fill energy" style="width:${pStats.energy}%"></div></div>
+        </div>
+        <div>
+          <div class="meter-label"><span>Social</span><span>${pStats.social}% ${fmtDelta(pDelta?.social)}</span></div>
+          <div class="meter-track"><div class="meter-fill social" style="width:${pStats.social}%"></div></div>
+        </div>
+      </div>
+      ${extrasHtml}
+    `;
+  }
+
   $('sceneLocation').textContent = sc.location;
   $('sceneTime').textContent = `${sc.timeOfDay} (Day ${sc.day})`;
   $('sceneAtmos').textContent = sc.atmosphere;
@@ -365,9 +421,14 @@ function renderLeftPanel() {
   const castList = $('castList');
   castList.innerHTML = '';
 
-  let hasRecentCastShift = false;
+  let hasRecentCastShift = Boolean(
+    pro.lastStatDelta &&
+      pro.lastStatDelta.turn === state.turn &&
+      (pro.lastStatDelta.health || pro.lastStatDelta.mood || pro.lastStatDelta.energy || pro.lastStatDelta.social || pro.lastStatDelta.money)
+  );
   for (const person of state.cast) {
     const color = getCastColor(state, person.id, person.name);
+    const isUnmet = person.met === false;
     const delta = person.lastDelta && person.lastDelta.turn === state.turn ? person.lastDelta : null;
     if (delta && (delta.warmth || delta.tension || delta.isNew)) {
       hasRecentCastShift = true;
@@ -382,6 +443,21 @@ function renderLeftPanel() {
         ? `<span class="meter-delta ${delta.tension < 0 ? 'pos' : 'neg'}">${delta.tension > 0 ? '+' : ''}${delta.tension}</span>`
         : '';
 
+    const metersOrUnmetHtml = isUnmet
+      ? `<div class="cast-unmet-note">Not met yet · relationships unlock on first interaction</div>`
+      : `<div class="cast-meters">
+          <div>
+            <div class="meter-label"><span>Warmth (to you)</span><span>${person.warmth}% ${wDeltaHtml}</span></div>
+            <div class="meter-track"><div class="meter-fill warmth" style="width:${person.warmth}%"></div></div>
+          </div>
+          <div>
+            <div class="meter-label"><span>Tension</span><span>${person.tension}% ${tDeltaHtml}</span></div>
+            <div class="meter-track"><div class="meter-fill tension" style="width:${person.tension}%"></div></div>
+          </div>
+        </div>`;
+
+    const statusBadgeHtml = person.status ? `<div class="cast-status-tag">${escapeHtml(person.status)}</div>` : '';
+
     const card = document.createElement('div');
     card.className = `cast-item${person.present === false ? ' offscreen' : ''}${delta ? ' just-updated' : ''}`;
     card.style.borderLeftColor = color;
@@ -391,19 +467,11 @@ function renderLeftPanel() {
           <span class="cast-color-dot"></span>
           <span class="cast-name"></span>
         </span>
-        <span class="cast-badge ${person.present === false ? 'away' : ''}">${delta?.isNew ? 'New' : person.present === false ? 'Off-screen' : 'Here'}</span>
+        <span class="cast-badge ${person.present === false ? 'away' : ''}">${delta?.isNew ? 'New' : isUnmet ? 'Unmet' : person.present === false ? 'Off-screen' : 'Here'}</span>
       </div>
       <div class="cast-role"></div>
-      <div class="cast-meters">
-        <div>
-          <div class="meter-label"><span>Warmth</span><span>${person.warmth}% ${wDeltaHtml}</span></div>
-          <div class="meter-track"><div class="meter-fill warmth" style="width:${person.warmth}%"></div></div>
-        </div>
-        <div>
-          <div class="meter-label"><span>Tension</span><span>${person.tension}% ${tDeltaHtml}</span></div>
-          <div class="meter-track"><div class="meter-fill tension" style="width:${person.tension}%"></div></div>
-        </div>
-      </div>
+      ${statusBadgeHtml}
+      ${metersOrUnmetHtml}
       <div class="cast-impression"></div>
     `;
     card.querySelector('.cast-color-dot').style.background = color;
@@ -445,10 +513,33 @@ function buildRelChangeEl(deltaEvents) {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'rel-chip';
-    chip.title = 'Open Cast & Relationships';
+    chip.title = 'Open Character & Cast';
     chip.addEventListener('click', () => {
       if (window.innerWidth <= 780) toggleCastDrawer();
     });
+
+    if (ev.type === 'player') {
+      const statName = document.createElement('span');
+      statName.className = 'rel-chip-name';
+      statName.textContent = ev.stat;
+      chip.appendChild(statName);
+
+      if (ev.text) {
+        const valSpan = document.createElement('span');
+        valSpan.className = 'rel-delta pos';
+        valSpan.textContent = ev.text;
+        chip.appendChild(valSpan);
+      } else if (ev.delta) {
+        const valSpan = document.createElement('span');
+        valSpan.className = `rel-delta ${ev.delta > 0 ? 'pos' : 'neg'}`;
+        valSpan.textContent = ev.isMoney
+          ? `${ev.delta > 0 ? '+' : '-'}$${Math.abs(ev.delta)}`
+          : `${ev.delta > 0 ? '+' : ''}${ev.delta}`;
+        chip.appendChild(valSpan);
+      }
+      strip.appendChild(chip);
+      continue;
+    }
 
     const dot = document.createElement('span');
     dot.className = 'cast-color-dot';
@@ -558,6 +649,7 @@ function renderFeed() {
         img.src = msg.imageUrl;
         img.alt = msg.imagePrompt || 'Scene illustration';
         img.loading = 'lazy';
+        img.addEventListener('load', scrollFeedToBottom);
         img.onerror = () => {
           img.replaceWith(
             Object.assign(document.createElement('div'), {
@@ -599,7 +691,7 @@ function renderFeed() {
     feed.appendChild(box);
   });
 
-  feed.scrollTop = feed.scrollHeight;
+  scrollFeedToBottom();
 }
 
 function updateSendButtonLabel() {
@@ -1428,6 +1520,7 @@ function revealUnlockedApp() {
   $('bootScreen').classList.add('hidden');
   $('passcodeModal').classList.add('hidden');
   $('appShell').classList.remove('hidden');
+  scrollFeedToBottom();
 }
 
 function lockAppScreen() {

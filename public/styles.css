@@ -401,6 +401,102 @@ html, body {
   margin-bottom: 10px;
 }
 
+.pro-stats-wrap {
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pro-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pro-money-pill {
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: #9ff7bd;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.pro-tier-pill {
+  background: rgba(224, 159, 90, 0.12);
+  border: 1px solid rgba(224, 159, 90, 0.28);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pro-bars-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+}
+
+.meter-fill.health {
+  background: #4ade80;
+}
+
+.meter-fill.mood {
+  background: #7dcfff;
+}
+
+.meter-fill.energy {
+  background: #e0af68;
+}
+
+.meter-fill.social {
+  background: #bb9af7;
+}
+
+.pro-extras-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pro-extra-chip {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+.pro-extra-chip strong {
+  color: var(--text);
+}
+
+.cast-status-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin-bottom: 6px;
+}
+
+.cast-unmet-note {
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+}
+
 .scene-box {
   border-top: 1px solid var(--border);
   padding-top: 8px;
@@ -1304,10 +1400,17 @@ input:focus, textarea:focus, select:focus {
     bottom: 0;
     width: min(330px, 88vw);
     z-index: 45;
+    overflow-y: auto;
     padding-top: max(12px, env(safe-area-inset-top, 12px));
     padding-bottom: max(14px, env(safe-area-inset-bottom, 14px));
     box-shadow: 12px 0 34px rgba(0, 0, 0, 0.65);
     overscroll-behavior: contain;
+  }
+
+  .workspace.cast-open .cast-card,
+  .workspace.cast-open .cast-list {
+    flex: none;
+    overflow: visible;
   }
 
   .workspace.drawer-open .right-panel {
