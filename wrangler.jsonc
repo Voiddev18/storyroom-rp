@@ -1,5 +1,5 @@
 {
-  "name": "storyroom-rp",
+  "name": "web133",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-18",
   "observability": {
@@ -7,6 +7,9 @@
     "traces": {
       "enabled": true
     }
+  },
+  "ai": {
+    "binding": "AI"
   },
   "assets": {
     "directory": "./public",

@@ -47,7 +47,7 @@ export function buildImageUrl(prompt, seed = null) {
   const clean = String(prompt || '').trim();
   if (!clean) return '';
   const s = seed || Math.floor(Math.random() * 9_000_000) + 1;
-  return `/api/image?prompt=${encodeURIComponent(clean)}&width=768&height=512&seed=${s}`;
+  return `/api/image?prompt=${encodeURIComponent(clean)}&width=1024&height=680&seed=${s}`;
 }
 
 export function buildStateFromTemplate(template) {

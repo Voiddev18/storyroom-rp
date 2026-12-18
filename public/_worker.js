@@ -88,14 +88,70 @@ async function callGroq(env, { apiKey, model, temperature, maxTokens = 2000, mes
   };
 }
 
-async function handleImageProxy(url) {
+async function decodeWorkersAiImage(resp, modelLabel) {
+  if (!resp) return null;
+  const hdrs = {
+    'Content-Type': 'image/jpeg',
+    'Cache-Control': 'public, max-age=3600',
+    'X-Image-Model': modelLabel
+  };
+  if (resp instanceof ReadableStream || resp instanceof Uint8Array || resp instanceof ArrayBuffer) {
+    return new Response(resp, { status: 200, headers: hdrs });
+  }
+  if (typeof resp.image === 'string' && resp.image.length > 50) {
+    const bin = atob(resp.image);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new Response(bytes, { status: 200, headers: hdrs });
+  }
+  return null;
+}
+
+async function handleImageProxy(url, env) {
   const prompt = (url.searchParams.get('prompt') || '').trim();
   if (!prompt) return jsonResponse({ error: 'prompt query parameter is required' }, 400);
 
-  const width = clampInt(url.searchParams.get('width'), 256, 1024, 768);
-  const height = clampInt(url.searchParams.get('height'), 256, 1024, 512);
+  const width = clampInt(url.searchParams.get('width'), 256, 1024, 1024);
+  const height = clampInt(url.searchParams.get('height'), 256, 1024, 680);
   const seed = clampInt(url.searchParams.get('seed'), 1, 9_999_999, Math.floor(Math.random() * 9_000_000) + 1);
-  const styled = `${prompt}, realistic candid photography, natural lighting, 35mm film grain, unposed`;
+  const styled = `${prompt}, candid realistic photograph, natural lighting, sharp focus, high detail`;
+
+  // 1. Prefer Cloudflare Workers AI (FLUX.2 Klein 9B -> FLUX.1 Schnell) for crisp photorealistic quality
+  if (env?.AI) {
+    try {
+      const form = new FormData();
+      form.append('prompt', styled);
+      form.append('width', String(width));
+      form.append('height', String(height));
+      const formResp = new Response(form);
+      const flux2 = await env.AI.run('@cf/black-forest-labs/flux-2-klein-9b', {
+        multipart: {
+          body: formResp.body,
+          contentType: formResp.headers.get('content-type')
+        }
+      });
+      const out2 = await decodeWorkersAiImage(flux2, 'cf-flux-2-klein-9b');
+      if (out2) return out2;
+    } catch {
+      // fall through to flux-1-schnell
+    }
+
+    try {
+      const flux1 = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
+        prompt: styled,
+        steps: 6,
+        seed
+      });
+      const out1 = await decodeWorkersAiImage(flux1, 'cf-flux-1-schnell');
+      if (out1) return out1;
+    } catch {
+      // fall through to Pollinations fallback
+    }
+  }
+
+  // 2. Fallback to Pollinations if Workers AI quota is exhausted or unavailable
   const upstreamUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(styled)}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
 
   let upstream = await fetch(upstreamUrl, { headers: { 'User-Agent': 'StoryroomRP/1.0' } });
@@ -114,7 +170,8 @@ async function handleImageProxy(url) {
     status: 200,
     headers: {
       'Content-Type': contentType,
-      'Cache-Control': 'public, max-age=3600'
+      'Cache-Control': 'public, max-age=3600',
+      'X-Image-Model': 'pollinations-fallback'
     }
   });
 }
@@ -231,7 +288,7 @@ export default {
     }
 
     if (request.method === 'GET' && pathname === '/api/image') {
-      return handleImageProxy(url);
+      return handleImageProxy(url, env);
     }
 
     if (request.method === 'POST' && pathname === '/api/turn') {

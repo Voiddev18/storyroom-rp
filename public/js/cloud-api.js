@@ -87,8 +87,8 @@ export async function runDirectWorldGen({ promptText, characterName, characterLo
 export function buildDirectPollinationsUrl(prompt, seed = null) {
   const clean = String(prompt || '').trim();
   const s = seed || Math.floor(Math.random() * 9_000_000) + 1;
-  const styled = `${clean}, realistic candid photography, natural lighting, 35mm film grain, unposed`;
-  return `https://image.pollinations.ai/prompt/${encodeURIComponent(styled)}?width=768&height=512&nologo=true&seed=${s}`;
+  const styled = `${clean}, candid realistic photograph, natural lighting, sharp focus, high detail`;
+  return `https://image.pollinations.ai/prompt/${encodeURIComponent(styled)}?width=1024&height=680&nologo=true&seed=${s}`;
 }
 
 export function readBrowserSaveMap() {

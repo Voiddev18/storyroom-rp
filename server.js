@@ -124,11 +124,11 @@ async function handleImageProxy(req, res, requestUrl) {
   if (!prompt) {
     return sendJson(res, 400, { error: 'prompt query parameter is required' });
   }
-  const width = clampInt(requestUrl.searchParams.get('width'), 256, 1024, 768);
-  const height = clampInt(requestUrl.searchParams.get('height'), 256, 1024, 512);
+  const width = clampInt(requestUrl.searchParams.get('width'), 256, 1024, 1024);
+  const height = clampInt(requestUrl.searchParams.get('height'), 256, 1024, 680);
   const seed = clampInt(requestUrl.searchParams.get('seed'), 1, 9_999_999, Math.floor(Math.random() * 9_000_000) + 1);
 
-  const styledPrompt = `${prompt}, realistic candid photography, natural lighting, 35mm film grain, unposed`;
+  const styledPrompt = `${prompt}, candid realistic photograph, natural lighting, sharp focus, high detail`;
   const upstreamUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(styledPrompt)}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
 
   const controller = new AbortController();
