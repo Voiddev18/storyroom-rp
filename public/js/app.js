@@ -309,11 +309,16 @@ function renderFeed() {
       }
     }
 
-    if (msg.imageUrl || msg.imageLoading) {
+    if (msg.imageUrl || msg.imageLoading || msg.draftingPrompt) {
       const wrap = document.createElement('div');
       wrap.className = 'msg-image-wrap';
 
-      if (msg.imageLoading) {
+      if (msg.draftingPrompt) {
+        const loader = document.createElement('div');
+        loader.className = 'msg-image-loading';
+        loader.textContent = 'Crafting visual prompt from current scene...';
+        wrap.appendChild(loader);
+      } else if (msg.imageLoading) {
         const loader = document.createElement('div');
         loader.className = 'msg-image-loading';
         loader.textContent = `Generating image: "${msg.imagePrompt}"...`;
@@ -355,10 +360,7 @@ function renderFeed() {
       visBtn.className = 'mini-btn';
       visBtn.textContent = 'Generate Scene Image';
       visBtn.addEventListener('click', () => {
-        const fallbackPrompt =
-          msg.imagePrompt ||
-          `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, realistic candid 35mm photograph`;
-        attachImageToMessage(msg.id, fallbackPrompt);
+        generateAiPromptThenImage(msg.id, index);
       });
       actions.appendChild(visBtn);
       box.appendChild(actions);
@@ -416,6 +418,47 @@ function renderPresetsModal() {
   }
 }
 
+async function draftSceneImagePrompt(customHint = '', upToIndex = null) {
+  const sliceMsgs = upToIndex !== null ? state.messages.slice(0, upToIndex + 1) : state.messages;
+  const fallback = `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, candid realistic photograph`;
+
+  if (settings.provider === 'offline' || !hasBackend) {
+    return customHint ? `${customHint}, ${fallback}` : fallback;
+  }
+
+  try {
+    const res = await apiFetch('/api/image-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameState: state,
+        recentMessages: sliceMsgs.filter((m) => !m.id?.startsWith('err_') && !m.isImageOnly).slice(-4),
+        customHint,
+        llm: getActiveLlmConfig()
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.imagePrompt) {
+      return data.imagePrompt;
+    }
+  } catch {
+    // fallback if prompt draft call fails
+  }
+  return customHint ? `${customHint}, ${fallback}` : fallback;
+}
+
+async function generateAiPromptThenImage(msgId, msgIndex = null, customHint = '') {
+  const target = state.messages.find((m) => m.id === msgId);
+  if (!target) return;
+  target.draftingPrompt = true;
+  target.imageLoading = false;
+  renderFeed();
+
+  const drafted = await draftSceneImagePrompt(customHint, msgIndex);
+  target.draftingPrompt = false;
+  await attachImageToMessage(msgId, drafted);
+}
+
 async function attachImageToMessage(msgId, promptText) {
   const cleanPrompt = String(promptText || '').trim();
   if (!cleanPrompt) return;
@@ -426,7 +469,8 @@ async function attachImageToMessage(msgId, promptText) {
   target.imageLoading = true;
   renderFeed();
 
-  const url = hasBackend ? buildImageUrl(cleanPrompt) : buildDirectPollinationsUrl(cleanPrompt);
+  const quality = settings.imageQuality || 'hd';
+  const url = hasBackend ? buildImageUrl(cleanPrompt, null, quality) : buildDirectPollinationsUrl(cleanPrompt);
   try {
     const res = await (hasBackend ? apiFetch(url) : fetch(url));
     if (!res.ok) {
@@ -458,14 +502,30 @@ function blobToDataUrl(blob) {
   });
 }
 
-async function generateStandaloneChatImage(rawPrompt) {
+async function generateStandaloneChatImage(rawPrompt, forceAutoDraft = false) {
   const prompt = String(rawPrompt || '').trim();
-  if (!prompt) {
-    showToast('Enter an image prompt first');
+  const msgId = `img_${Date.now().toString(36)}`;
+
+  if (!prompt || forceAutoDraft) {
+    state.messages.push({
+      id: msgId,
+      role: 'gm',
+      isImageOnly: true,
+      text: '',
+      dialogue: [],
+      imagePrompt: 'Drafting scene prompt...',
+      imageUrl: '',
+      draftingPrompt: true,
+      imageLoading: false,
+      timestamp: Date.now()
+    });
+    renderFeed();
+    $('imagineDrawer').classList.add('hidden');
+    $('imaginePromptInput').value = '';
+    await generateAiPromptThenImage(msgId, null, prompt);
     return;
   }
 
-  const msgId = `img_${Date.now().toString(36)}`;
   state.messages.push({
     id: msgId,
     role: 'gm',
@@ -490,10 +550,10 @@ async function submitPlayerTurn(rawInput) {
   const trimmed = raw || '...';
 
   // /img command directly in chat bar
-  if (/^\/img\s+/i.test(trimmed)) {
-    const imgPrompt = trimmed.replace(/^\/img\s+/i, '').trim();
+  if (/^\/img(?:\s+|$)/i.test(trimmed)) {
+    const imgPrompt = trimmed.replace(/^\/img\s*/i, '').trim();
     $('playerInput').value = '';
-    await generateStandaloneChatImage(imgPrompt);
+    await generateStandaloneChatImage(imgPrompt, !imgPrompt);
     return;
   }
 
@@ -517,6 +577,21 @@ async function submitPlayerTurn(rawInput) {
   renderAll();
 
   try {
+    const history = state.messages
+      .slice(-13, -1)
+      .filter((m) => !m.isImageOnly && !m.isError && !String(m.id || '').startsWith('err_'))
+      .slice(-10)
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.role === 'user'
+          ? m.text
+          : JSON.stringify({
+              narrative: m.text,
+              dialogue: m.dialogue || [],
+              options: m.options || state.options
+            })
+      }));
+
     let payload;
     if (settings.provider === 'offline') {
       payload = runOfflineRpTurn(state, resolvedInput);
@@ -527,7 +602,7 @@ async function submitPlayerTurn(rawInput) {
         history,
         lengthMode: settings.lengthMode || 'standard',
         llm: {
-          model: settings.model,
+          model: settings.groqModel || settings.model,
           apiKey: settings.apiKey
         }
       });
@@ -752,6 +827,7 @@ function syncSettingsModal() {
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
   $('lmModelInput').value = settings.lmModel || 'local-model';
   $('githubGistTokenInput').value = settings.githubToken || '';
+  $('imageQualitySelect').value = settings.imageQuality || 'hd';
   const isLocalhost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   $('copyPhoneLinkBtn').classList.toggle('hidden', !(isLocalhost && (hasEnvGroqKey || settings.apiKey)));
   toggleProviderFields();
@@ -1011,15 +1087,25 @@ function bindEvents() {
     $('imagineDrawer').classList.add('hidden');
   });
 
-  $('useSceneVisualBtn').addEventListener('click', () => {
-    const lastGm = [...state.messages].reverse().find((m) => m.role === 'gm' && m.imagePrompt);
-    $('imaginePromptInput').value =
-      lastGm?.imagePrompt ||
-      `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, candid 35mm photograph`;
+  $('useSceneVisualBtn').addEventListener('click', async () => {
+    const btn = $('useSceneVisualBtn');
+    const inp = $('imaginePromptInput');
+    btn.disabled = true;
+    btn.textContent = 'Drafting...';
+    const customHint = inp.value.trim();
+    const drafted = await draftSceneImagePrompt(customHint);
+    inp.value = drafted;
+    btn.disabled = false;
+    btn.textContent = 'Draft Prompt';
+  });
+
+  $('autoSceneImageBtn').addEventListener('click', () => {
+    generateStandaloneChatImage($('imaginePromptInput').value, true);
   });
 
   $('generateImageBtn').addEventListener('click', () => {
-    generateStandaloneChatImage($('imaginePromptInput').value);
+    const val = $('imaginePromptInput').value.trim();
+    generateStandaloneChatImage(val, !val);
   });
 
   $('imaginePromptInput').addEventListener('keydown', (e) => {
@@ -1303,6 +1389,7 @@ function bindEvents() {
     const provider = $('providerSelect').value;
     settings.provider = provider;
     settings.manualProvider = true;
+    settings.imageQuality = $('imageQualitySelect').value || 'hd';
     settings.githubToken = $('githubGistTokenInput').value.trim();
     if (provider === 'abacus') {
       settings.abacusModel = $('abacusModelSelect').value;

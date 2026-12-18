@@ -43,11 +43,11 @@ function uid(prefix = 'm') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export function buildImageUrl(prompt, seed = null) {
+export function buildImageUrl(prompt, seed = null, quality = 'hd') {
   const clean = String(prompt || '').trim();
   if (!clean) return '';
   const s = seed || Math.floor(Math.random() * 9_000_000) + 1;
-  return `/api/image?prompt=${encodeURIComponent(clean)}&width=1024&height=680&seed=${s}`;
+  return `/api/image?prompt=${encodeURIComponent(clean)}&width=1024&height=680&quality=${encodeURIComponent(quality)}&seed=${s}`;
 }
 
 export function buildStateFromTemplate(template) {

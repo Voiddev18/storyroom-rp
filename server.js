@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildBrainstormPrompt,
+  buildSceneImagePrompt,
   buildTurnSystemPrompt,
   buildWorldGenPrompt,
   extractJsonObject,
@@ -336,6 +337,32 @@ async function handleApi(req, res, requestUrl) {
     } catch (err) {
       const code = err.statusCode || (err.name === 'AbortError' ? 504 : 500);
       return sendJson(res, code, { error: err.message || 'Scene creation failed' });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/image-prompt') {
+    try {
+      const body = await readJsonBody(req);
+      const { gameState, recentMessages = [], customHint = '', llm = {} } = body;
+      if (!gameState) {
+        return sendJson(res, 400, { error: 'gameState is required' });
+      }
+      const result = await callLlmProvider({
+        provider: llm.provider || 'groq',
+        apiKey: llm.apiKey || '',
+        baseUrl: llm.baseUrl || '',
+        model: llm.model || '',
+        temperature: 0.75,
+        maxTokens: 500,
+        messages: [
+          { role: 'system', content: 'You turn live roleplay scenes into grounded, vivid realistic photograph prompts. Output strictly valid JSON.' },
+          { role: 'user', content: buildSceneImagePrompt(gameState, recentMessages, customHint) }
+        ]
+      });
+      return sendJson(res, 200, { imagePrompt: result.parsed?.imagePrompt || '' });
+    } catch (err) {
+      const code = err.statusCode || (err.name === 'AbortError' ? 504 : 500);
+      return sendJson(res, code, { error: err.message || 'Image prompt failed' });
     }
   }
 

@@ -1,5 +1,6 @@
 import {
   buildBrainstormPrompt,
+  buildSceneImagePrompt,
   buildTurnSystemPrompt,
   buildWorldGenPrompt,
   extractJsonObject,
@@ -49,7 +50,7 @@ function sanitizeSaveId(raw) {
     .slice(0, 64);
 }
 
-async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperature, maxTokens = 2000, messages }) {
+async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperature, maxTokens = 2200, messages }) {
   const isAbacus = provider === 'abacus';
   const endpoint = isAbacus
     ? 'https://routellm.abacus.ai/v1/chat/completions'
@@ -61,24 +62,33 @@ async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperat
     throw err;
   }
 
-  const body = {
-    model: model || (isAbacus ? 'zai-org/GLM-5.3' : 'openai/gpt-oss-120b'),
-    temperature: typeof temperature === 'number' ? temperature : 0.85,
-    max_tokens: maxTokens,
-    response_format: { type: 'json_object' },
-    messages
+  const runFetch = async (useJsonFormat) => {
+    const body = {
+      model: model || (isAbacus ? 'zai-org/GLM-5.3' : 'openai/gpt-oss-120b'),
+      temperature: typeof temperature === 'number' ? temperature : 0.85,
+      max_tokens: maxTokens,
+      messages
+    };
+    if (useJsonFormat) body.response_format = { type: 'json_object' };
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`
+      },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data, modelName: body.model };
   };
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${key}`
-    },
-    body: JSON.stringify(body)
-  });
+  let { res, data, modelName } = await runFetch(true);
+  if (!res.ok && res.status === 400) {
+    // Fallback if a specific model does not accept response_format: json_object
+    ({ res, data, modelName } = await runFetch(false));
+  }
 
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data?.error?.message || `${isAbacus ? 'Abacus AI' : 'Groq'} returned HTTP ${res.status}`);
     err.statusCode = res.status;
@@ -90,7 +100,7 @@ async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperat
   return {
     parsed: extractJsonObject(content),
     usage: data.usage || null,
-    model: data.model || body.model
+    model: data.model || modelName
   };
 }
 
@@ -119,26 +129,34 @@ async function handleImageProxy(url, env) {
   const prompt = (url.searchParams.get('prompt') || '').trim();
   if (!prompt) return jsonResponse({ error: 'prompt query parameter is required' }, 400);
 
+  const quality = (url.searchParams.get('quality') || 'hd').toLowerCase();
   const width = clampInt(url.searchParams.get('width'), 256, 1024, 1024);
   const height = clampInt(url.searchParams.get('height'), 256, 1024, 680);
   const seed = clampInt(url.searchParams.get('seed'), 1, 9_999_999, Math.floor(Math.random() * 9_000_000) + 1);
   const styled = `${prompt}, candid realistic photograph, natural lighting, sharp focus, high detail`;
 
-  // 1. Prefer Cloudflare Workers AI (FLUX.2 Klein 9B -> FLUX.1 Schnell) for crisp photorealistic quality
+  // 1. Prefer Cloudflare Workers AI:
+  //    - 'ultra' uses FLUX.2 Klein 9B (~7/day free on 10k Neurons)
+  //    - 'hd' (default) uses FLUX.2 Klein 4B (~95-125/day free) -> FLUX.1 Schnell (~130/day)
   if (env?.AI) {
+    const flux2Model = quality === 'ultra'
+      ? '@cf/black-forest-labs/flux-2-klein-9b'
+      : '@cf/black-forest-labs/flux-2-klein-4b';
+    const flux2Label = quality === 'ultra' ? 'cf-flux-2-klein-9b' : 'cf-flux-2-klein-4b';
+
     try {
       const form = new FormData();
       form.append('prompt', styled);
       form.append('width', String(width));
       form.append('height', String(height));
       const formResp = new Response(form);
-      const flux2 = await env.AI.run('@cf/black-forest-labs/flux-2-klein-9b', {
+      const flux2 = await env.AI.run(flux2Model, {
         multipart: {
           body: formResp.body,
           contentType: formResp.headers.get('content-type')
         }
       });
-      const out2 = await decodeWorkersAiImage(flux2, 'cf-flux-2-klein-9b');
+      const out2 = await decodeWorkersAiImage(flux2, flux2Label);
       if (out2) return out2;
     } catch {
       // fall through to flux-1-schnell
@@ -369,6 +387,28 @@ export default {
         return jsonResponse(result);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Scene creation failed' }, err.statusCode || 500);
+      }
+    }
+
+    if (request.method === 'POST' && pathname === '/api/image-prompt') {
+      try {
+        const body = await request.json().catch(() => ({}));
+        const { gameState, recentMessages = [], customHint = '', llm = {} } = body;
+        if (!gameState) return jsonResponse({ error: 'gameState is required' }, 400);
+        const result = await callLlmProvider(env, {
+          provider: llm.provider || 'groq',
+          apiKey: llm.apiKey || '',
+          model: llm.model,
+          temperature: 0.75,
+          maxTokens: 500,
+          messages: [
+            { role: 'system', content: 'You turn live roleplay scenes into grounded, vivid realistic photograph prompts. Output strictly valid JSON.' },
+            { role: 'user', content: buildSceneImagePrompt(gameState, recentMessages, customHint) }
+          ]
+        });
+        return jsonResponse({ imagePrompt: result.parsed?.imagePrompt || '' });
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Image prompt failed' }, err.statusCode || 500);
       }
     }
 

@@ -98,10 +98,10 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    { "castId": "string or null", "name": "Speaker Name", "line": "Spoken line", "tone": "warm|shy|guarded|tense|amused|pointed|quiet" }',
     '  ],',
     '  "options": {',
-    '    "A": "Concise first natural action/response option for the protagonist",',
-    '    "B": "Concise contrasting second option for the protagonist"',
+    '    "A": "Specific response/action reacting directly to the exact line or event that just happened in narrative/dialogue (quieter/guarded choice)",',
+    '    "B": "Specific contrasting response/action reacting directly to the exact line or event that just happened (direct/engaged choice)"',
     '  },',
-    '  "imagePrompt": "Optional short realistic photograph description of this visual moment (use adult terms like young woman/man, no text/watermarks, e.g. candid 35mm portrait or interior shot), or null if scene visually unchanged",',
+    '  "imagePrompt": "Optional short realistic photograph description of this visual moment (use adult terms like young woman/man, no text/watermarks, e.g. candid DSLR portrait or interior shot), or null if scene visually unchanged",',
     '  "stateChanges": {',
     '    "location": "New location string or null",',
     '    "timeOfDay": "New time of day or null",',
@@ -114,7 +114,7 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    ]',
     '  }',
     '}',
-    'Keep warmthDelta/tensionDelta within -20..20. Ensure options.A and options.B are always concrete, grounded choices.'
+    'Keep warmthDelta/tensionDelta within -20..20. CRITICAL FOR OPTIONS: options.A and options.B must explicitly reflect the exact speaker, question, object, or social tension from THIS turn—never vague generic placeholders.'
   ].filter(Boolean).join('\n');
 }
 
@@ -192,5 +192,35 @@ export function buildWorldGenPrompt(promptText, characterName, characterLook, ch
     '  "options": { "A": "First concrete action", "B": "Second contrasting action" },',
     '  "imagePrompt": "Realistic candid photo prompt for Scene 1 (use young woman/man, no text/watermarks)"',
     '}'
+  ].filter(Boolean).join('\n');
+}
+
+export function buildSceneImagePrompt(rpState, recentMessages = [], customHint = '') {
+  const pro = rpState?.protagonist || {};
+  const sc = rpState?.scene || {};
+  const presentCast = (rpState?.cast || []).filter((c) => c.present !== false);
+  const recentText = (recentMessages || [])
+    .slice(-4)
+    .map((m) => {
+      const dlg = Array.isArray(m.dialogue) ? m.dialogue.map((d) => `${d.name}: ${d.line}`).join(' ') : '';
+      return `[${m.role === 'user' ? pro.name || 'User' : 'Scene'}] ${m.text || ''} ${dlg}`.trim();
+    })
+    .filter(Boolean)
+    .join('\n');
+
+  return [
+    'Write ONE crisp, realistic photographic image-generation prompt (35-65 words) depicting the EXACT moment happening right now in this roleplay scene.',
+    'Rules:',
+    '- Strictly grounded contemporary realism (candid DSLR photography, natural lighting, sharp focus). No fantasy, no anime, no text overlays or watermarks.',
+    '- Always use adult descriptors ("young woman" / "young man" / "college-age"), never minor terms.',
+    `- Reflect the protagonist\'s actual appearance (${pro.look || 'casual modern outfit'}), the exact location (${sc.location || 'modern interior'}, ${sc.timeOfDay || 'daytime'}, ${sc.atmosphere || 'natural'}), and who is present right now.`,
+    '- Focus visually on the latest action, posture, framing, expression, and physical surroundings from the recent story beats below.',
+    '',
+    `Present Characters: ${presentCast.map((c) => `${c.name} (${c.role})`).join('; ') || 'Just the protagonist'}`,
+    customHint ? `User Visual Focus: ${customHint}` : '',
+    'Recent Story Beats:',
+    recentText || rpState?.premise || '',
+    '',
+    'Respond ONLY with valid JSON: { "imagePrompt": "your detailed photograph prompt here" }'
   ].filter(Boolean).join('\n');
 }
