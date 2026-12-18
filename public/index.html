@@ -2,8 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#161922" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="manifest.json" />
   <title>STORYROOM — Realistic AI Roleplay &amp; Image Studio</title>
   <link rel="stylesheet" href="styles.css" />
@@ -13,19 +15,20 @@
     <header class="topbar">
       <div class="brand-wrap">
         <div class="brand-mark">SR</div>
-        <div>
+        <div class="brand-text-wrap">
           <div class="brand-title">STORYROOM <span class="brand-sub">Realistic RP</span></div>
           <div class="world-meta" id="storyMetaLine">Loading...</div>
         </div>
       </div>
 
       <div class="topbar-actions">
+        <button class="btn secondary mobile-only" id="mobileCastBtn" type="button" title="View protagonist, scene &amp; cast">Cast</button>
         <button class="pill-btn engine-pill" id="engineStatusBtn" title="Model &amp; provider settings" type="button">
           <span class="dot" id="engineDot"></span>
           <span id="engineStatusText">Connecting...</span>
         </button>
 
-        <button class="btn secondary" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save / Load</button>
+        <button class="btn secondary" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save</button>
 
         <div class="menu-wrap">
           <button class="btn secondary hamburger-btn" id="menuToggleBtn" type="button" aria-label="Menu" aria-expanded="false">
@@ -34,6 +37,7 @@
             </span>
           </button>
           <div class="menu-dropdown hidden" id="menuDropdown">
+            <button class="menu-item mobile-only" id="menuCastBtn" type="button">People &amp; Scene</button>
             <button class="menu-item" id="menuPromptBtn" type="button">Copyable Prompt</button>
             <button class="menu-item" id="menuBrainstormBtn" type="button">Brainstorm &amp; New Story</button>
             <div class="menu-sep"></div>
@@ -48,7 +52,11 @@
 
     <main class="workspace" id="workspace">
       <!-- LEFT RAIL: PROTAGONIST, SCENE & SCROLLABLE COLOR-CODED CAST -->
-      <aside class="panel left-panel">
+      <aside class="panel left-panel" id="leftDrawer">
+        <div class="mobile-drawer-bar mobile-only">
+          <span>Character &amp; Cast</span>
+          <button class="icon-close" id="closeLeftDrawerBtn" type="button" aria-label="Close cast">&times;</button>
+        </div>
         <section class="card">
           <div class="card-head">
             <h2 id="proNameHeader">Protagonist</h2>

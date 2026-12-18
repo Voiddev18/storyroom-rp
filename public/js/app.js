@@ -707,6 +707,7 @@ function setRightDrawerTab(tabId) {
 
 function toggleRightDrawer(tabId = null) {
   const ws = $('workspace');
+  ws.classList.remove('cast-open');
   const isOpen = ws.classList.contains('drawer-open');
   if (tabId) {
     const activeTab = document.querySelector('.tab-btn.active')?.dataset?.tab;
@@ -719,6 +720,12 @@ function toggleRightDrawer(tabId = null) {
   } else {
     ws.classList.toggle('drawer-open');
   }
+}
+
+function toggleCastDrawer() {
+  const ws = $('workspace');
+  ws.classList.remove('drawer-open');
+  ws.classList.toggle('cast-open');
 }
 
 function closeMenuDropdown() {
@@ -946,6 +953,15 @@ function bindEvents() {
     $('workspace').classList.remove('drawer-open');
   });
 
+  $('mobileCastBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleCastDrawer();
+  });
+
+  $('closeLeftDrawerBtn').addEventListener('click', () => {
+    $('workspace').classList.remove('cast-open');
+  });
+
   // Hamburger dropdown
   $('menuToggleBtn').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -957,6 +973,14 @@ function bindEvents() {
 
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.menu-wrap')) closeMenuDropdown();
+    if (!e.target.closest('#leftDrawer') && !e.target.closest('#mobileCastBtn') && !e.target.closest('#menuCastBtn')) {
+      $('workspace').classList.remove('cast-open');
+    }
+  });
+
+  $('menuCastBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    toggleCastDrawer();
   });
 
   $('menuPromptBtn').addEventListener('click', () => {
