@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#161922" />
+  <link rel="manifest" href="manifest.json" />
+  <title>STORYROOM — Realistic AI Roleplay &amp; Image Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-mark">SR</div>
+        <div>
+          <div class="brand-title">STORYROOM <span class="brand-sub">Realistic RP</span></div>
+          <div class="world-meta" id="storyMetaLine">Loading...</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="pill-btn engine-pill" id="engineStatusBtn" title="Model &amp; provider settings" type="button">
+          <span class="dot" id="engineDot"></span>
+          <span id="engineStatusText">Connecting...</span>
+        </button>
+
+        <button class="btn secondary" id="quickSaveBtn" type="button" title="Save or load roleplay slots">Save / Load</button>
+
+        <div class="menu-wrap">
+          <button class="btn secondary hamburger-btn" id="menuToggleBtn" type="button" aria-label="Menu" aria-expanded="false">
+            <span class="hamburger-lines" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </span>
+          </button>
+          <div class="menu-dropdown hidden" id="menuDropdown">
+            <button class="menu-item" id="menuPromptBtn" type="button">Copyable Prompt</button>
+            <button class="menu-item" id="menuBrainstormBtn" type="button">Brainstorm &amp; New Story</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="menuSavesBtn" type="button">Saved Roleplays</button>
+            <button class="menu-item" id="menuPresetsBtn" type="button">Stories &amp; Presets</button>
+            <button class="menu-item" id="menuSettingsBtn" type="button">Model Settings</button>
+            <button class="menu-item" id="menuExportBtn" type="button">Export Markdown</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace" id="workspace">
+      <!-- LEFT RAIL: PROTAGONIST, SCENE & SCROLLABLE COLOR-CODED CAST -->
+      <aside class="panel left-panel">
+        <section class="card">
+          <div class="card-head">
+            <h2 id="proNameHeader">Protagonist</h2>
+            <span class="tag" id="proAgeTag">Age 21</span>
+          </div>
+          <p class="muted-small" id="proLookText"></p>
+          <div class="trait-pill" id="proTraitsText"></div>
+
+          <div class="scene-box">
+            <div class="scene-row">
+              <span class="scene-label">Scene</span>
+              <span class="scene-val" id="sceneLocation"></span>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">When</span>
+              <span class="scene-val" id="sceneTime"></span>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Vibe</span>
+              <span class="scene-val" id="sceneAtmos"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card cast-card">
+          <div class="card-head">
+            <h2>People &amp; Dynamics</h2>
+            <span class="muted-small" id="castCountTag"></span>
+          </div>
+          <div class="cast-list" id="castList"></div>
+        </section>
+      </aside>
+
+      <!-- CENTER STAGE: STORY FEED + A/B CHOICES + SMART NEXT/SEND -->
+      <section class="center-stage">
+        <div class="story-feed" id="storyFeed"></div>
+
+        <div class="choice-strip" id="choiceStrip">
+          <button class="choice-chip" id="choiceABtn" type="button">
+            <span class="choice-key">A</span>
+            <span class="choice-text" id="choiceAText"></span>
+          </button>
+          <button class="choice-chip" id="choiceBBtn" type="button">
+            <span class="choice-key">B</span>
+            <span class="choice-text" id="choiceBText"></span>
+          </button>
+        </div>
+
+        <div class="imagine-drawer hidden" id="imagineDrawer">
+          <div class="imagine-row">
+            <input
+              type="text"
+              id="imaginePromptInput"
+              placeholder="Describe the photo/image to drop into chat (e.g. 'candid photo of a quiet cafe at sunset')"
+            />
+            <button class="btn secondary" id="useSceneVisualBtn" type="button" title="Fill with current scene prompt">Use Scene</button>
+            <button class="btn primary" id="generateImageBtn" type="button">Generate Image</button>
+            <button class="icon-close" id="closeImagineBtn" type="button" title="Close">&times;</button>
+          </div>
+        </div>
+
+        <form class="composer" id="composerForm">
+          <div class="composer-tools">
+            <button class="mini-btn" id="toggleImagineBtn" type="button">+ Image</button>
+            <button class="mini-btn" id="insertOocBtn" type="button">(OOC)</button>
+            <button class="mini-btn" id="undoBtn" type="button">Undo</button>
+            <div class="length-toggle" title="AI response length">
+              <button type="button" class="len-btn" data-len="crisp">Crisp</button>
+              <button type="button" class="len-btn active" data-len="standard">Standard</button>
+              <button type="button" class="len-btn" data-len="cinematic">Cinematic</button>
+            </div>
+            <span class="hint-text">Empty box = <code>Next</code> beat · <code>(...)</code> OOC · <code>/img ...</code> image</span>
+          </div>
+
+          <div class="composer-input-row">
+            <textarea
+              id="playerInput"
+              rows="2"
+              placeholder="Act or speak in 1st-person ('I step up to the counter...'), click A / B, or press Next to continue..."
+            ></textarea>
+            <button class="btn primary send-btn is-next" id="sendTurnBtn" type="submit">Next</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- COLLAPSIBLE RIGHT DRAWER: PROMPT STUDIO & BRAINSTORMER -->
+      <aside class="panel right-panel" id="rightDrawer">
+        <div class="drawer-top">
+          <div class="tab-bar">
+            <button class="tab-btn active" data-tab="promptTab" type="button">Copyable Prompt</button>
+            <button class="tab-btn" data-tab="brainstormTab" type="button">Brainstorm &amp; New</button>
+          </div>
+          <button class="icon-close" id="closeRightDrawerBtn" type="button" title="Collapse panel">&times;</button>
+        </div>
+
+        <div class="tab-pane active" id="promptTab">
+          <div class="card full-height-card">
+            <div class="card-head">
+              <h2>Master Prompt</h2>
+              <button class="btn primary compact-btn" id="copyPromptBtn" type="button">Copy Prompt</button>
+            </div>
+            <p class="muted-small">
+              Exact copyable prompt driving this story. Tweak anything here and save to steer future turns.
+            </p>
+            <textarea id="masterPromptBox" class="prompt-codebox" spellcheck="false"></textarea>
+            <div class="card-footer-row">
+              <button class="btn secondary" id="savePromptBtn" type="button">Save Changes to Story</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-pane" id="brainstormTab">
+          <div class="card">
+            <div class="card-head">
+              <h2>Prompt &amp; Idea Studio</h2>
+            </div>
+            <label class="field-label" for="ideaDirection">What vibe or setting do you want?</label>
+            <textarea
+              id="ideaDirection"
+              rows="2"
+              placeholder="e.g. 'shy quiet grad student', 'small town diner', 'inherited a garage', or leave blank for 4 fresh realistic ideas"
+            ></textarea>
+
+            <div class="two-col-inputs">
+              <div>
+                <label class="field-label" for="ideaName">Name</label>
+                <input type="text" id="ideaName" placeholder="Paige or Bailey" />
+              </div>
+              <div>
+                <label class="field-label" for="ideaTraits">Personality</label>
+                <input type="text" id="ideaTraits" placeholder="shy, soft-spoken, smart" />
+              </div>
+            </div>
+
+            <label class="field-label" for="ideaLook">Appearance / Look (optional)</label>
+            <input type="text" id="ideaLook" placeholder="e.g. 5'10, long dark hair, blue eyes, worn cardigan" />
+
+            <div class="btn-row">
+              <button class="btn primary" id="brainstormBtn" type="button">Brainstorm Ideas</button>
+              <button class="btn secondary" id="buildCustomSceneBtn" type="button">Launch Direct</button>
+            </div>
+          </div>
+
+          <div class="ideas-scroll" id="ideasContainer">
+            <div class="empty-hint">
+              Hit <strong>Brainstorm Ideas</strong> to get 4 grounded modern RP concepts with full copyable prompts and instant Scene 1 launch—or open <strong>Stories &amp; Presets</strong> from the menu.
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- SAVED ROLEPLAYS MODAL -->
+  <div class="modal-backdrop hidden" id="savesModal">
+    <div class="modal-card wide-modal">
+      <div class="modal-head">
+        <h2>Saved Roleplays</h2>
+        <button class="icon-close" data-close="savesModal" type="button">&times;</button>
+      </div>
+      <p class="muted-small" id="savesStorageHint">
+        Saves locally on this device (or in <code>saves/</code> on your PC server), with optional Private GitHub Gist sync for PC + phone.
+      </p>
+
+      <div class="save-create-row">
+        <input type="text" id="saveSlotNameInput" placeholder="Name this save (e.g. 'Bailey - Before the Will')" />
+        <button class="btn primary" id="saveSlotSubmitBtn" type="button">Save Current</button>
+      </div>
+
+      <div class="save-create-row" style="margin-top:8px; flex-wrap:wrap;">
+        <button class="btn secondary compact-btn" id="downloadSaveJsonBtn" type="button">Download .json</button>
+        <label class="btn secondary compact-btn" style="cursor:pointer;">
+          Import .json
+          <input type="file" id="importSaveJsonInput" accept="application/json,.json" class="hidden" />
+        </label>
+        <button class="btn secondary compact-btn" id="pushGistBtn" type="button">Sync Up to GitHub Gist</button>
+        <button class="btn secondary compact-btn" id="pullGistBtn" type="button">Pull from GitHub Gist</button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="saves-list" id="savesList"></div>
+    </div>
+  </div>
+
+  <!-- STORIES & PRESETS MODAL -->
+  <div class="modal-backdrop hidden" id="storiesModal">
+    <div class="modal-card wide-modal">
+      <div class="modal-head">
+        <h2>Stories &amp; Realistic Starters</h2>
+        <button class="icon-close" data-close="storiesModal" type="button">&times;</button>
+      </div>
+      <p class="muted-small">
+        Pick a grounded starter below or paste any full RP prompt to launch Scene 1.
+      </p>
+      <div class="preset-grid" id="presetGrid"></div>
+
+      <div class="divider"></div>
+      <div class="card-head">
+        <h3>Paste Your Own Prompt to Launch</h3>
+      </div>
+      <textarea
+        id="pasteCustomPrompt"
+        rows="4"
+        placeholder="Paste any full roleplay prompt here and we'll generate Scene 1 immediately..."
+      ></textarea>
+      <div class="modal-actions">
+        <button class="btn primary" id="launchPastedPromptBtn" type="button">Launch Pasted Prompt</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODEL SETTINGS MODAL -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>AI Engine Settings</h2>
+        <button class="icon-close" data-close="settingsModal" type="button">&times;</button>
+      </div>
+
+      <label class="field-label" for="providerSelect">Provider</label>
+      <select id="providerSelect">
+        <option value="groq">Groq Cloud (Fast API)</option>
+        <option value="lmstudio">LM Studio (Local 127.0.0.1:1234)</option>
+        <option value="offline">Offline Demo Mode (No AI)</option>
+      </select>
+
+      <div id="groqFields">
+        <label class="field-label" for="groqModelSelect">Groq Model</label>
+        <select id="groqModelSelect">
+          <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (Recommended)</option>
+          <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b</option>
+          <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Fastest)</option>
+        </select>
+
+        <label class="field-label" for="groqApiKeyInput">Custom Groq API Key (optional — server .env is already active)</label>
+        <input type="password" id="groqApiKeyInput" placeholder="Leave blank to use connected server key" />
+      </div>
+
+      <div id="lmstudioFields" class="hidden">
+        <label class="field-label" for="lmUrlInput">LM Studio Endpoint</label>
+        <input type="text" id="lmUrlInput" value="http://127.0.0.1:1234/v1/chat/completions" />
+        <label class="field-label" for="lmModelInput">Model Identifier</label>
+        <input type="text" id="lmModelInput" value="local-model" />
+      </div>
+
+      <div class="divider"></div>
+      <label class="field-label" for="githubGistTokenInput">GitHub Gist Token (optional — <code>gist</code> scope, syncs saves between PC &amp; phone)</label>
+      <input type="password" id="githubGistTokenInput" placeholder="Stored only in this browser, never sent anywhere else" />
+
+      <div class="modal-actions">
+        <button class="btn primary" id="saveSettingsBtn" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

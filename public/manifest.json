@@ -1,0 +1,8 @@
+{
+  "name": "STORYROOM — Realistic AI Roleplay",
+  "short_name": "STORYROOM",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0f1116",
+  "theme_color": "#161922"
+}

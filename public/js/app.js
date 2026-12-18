@@ -1,0 +1,1136 @@
+import { PRESET_SCENARIOS } from './scenarios.js';
+import {
+  buildDirectPollinationsUrl,
+  listBrowserSaves,
+  pullSavesFromGithubGist,
+  pushSavesToGithubGist,
+  readBrowserSaveMap,
+  runDirectBrainstorm,
+  runDirectTurn,
+  runDirectWorldGen,
+  writeBrowserSaveMap
+} from './cloud-api.js';
+import {
+  applyStateChanges,
+  buildImageUrl,
+  buildStateFromTemplate,
+  createNewStoryState,
+  createOfflineIdeaFallback,
+  exportStoryMarkdown,
+  getCastColor,
+  loadSavedState,
+  runOfflineRpTurn,
+  saveStoryState,
+  snapshotForUndo
+} from './state.js';
+
+const SETTINGS_KEY = 'storyroom_llm_settings_v2';
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return {
+    provider: 'groq',
+    model: 'openai/gpt-oss-120b',
+    apiKey: '',
+    baseUrl: 'http://127.0.0.1:1234/v1/chat/completions',
+    githubToken: '',
+    gistId: '',
+    lengthMode: 'standard'
+  };
+}
+
+let settings = loadSettings();
+let state = loadSavedState() || createNewStoryState(PRESET_SCENARIOS[0].id);
+let busy = false;
+let hasEnvGroqKey = false;
+let hasBackend = false;
+let latestIdeas = [];
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+function updateEngineBadge() {
+  const dot = $('engineDot');
+  const txt = $('engineStatusText');
+  dot.classList.remove('ok', 'warn');
+
+  if (settings.provider === 'offline') {
+    dot.classList.add('warn');
+    txt.textContent = 'Offline Demo';
+  } else if (settings.provider === 'lmstudio') {
+    dot.classList.add('ok');
+    txt.textContent = `LM Studio: ${settings.model || 'local-model'}`;
+  } else if (settings.apiKey || hasEnvGroqKey) {
+    dot.classList.add('ok');
+    const shortName = (settings.model || 'openai/gpt-oss-120b').split('/').pop();
+    txt.textContent = `GROQ: ${shortName}`;
+  } else {
+    dot.classList.add('warn');
+    txt.textContent = 'Groq (Add Key)';
+  }
+}
+
+function renderAll() {
+  renderLeftPanel();
+  renderFeed();
+  renderChoices();
+  renderPromptBox();
+  renderPresetsModal();
+  updateEngineBadge();
+  saveStoryState(state);
+}
+
+function renderLeftPanel() {
+  const pro = state.protagonist;
+  const sc = state.scene;
+  $('storyMetaLine').textContent = `${state.title} · ${state.vibe} · Turn ${state.turn}`;
+  $('proNameHeader').textContent = pro.name;
+  $('proAgeTag').textContent = `Age ${pro.age}`;
+  $('proLookText').textContent = pro.look;
+  $('proTraitsText').textContent = pro.traits;
+
+  $('sceneLocation').textContent = sc.location;
+  $('sceneTime').textContent = `${sc.timeOfDay} (Day ${sc.day})`;
+  $('sceneAtmos').textContent = sc.atmosphere;
+
+  $('castCountTag').textContent = `${state.cast.length} people`;
+  const castList = $('castList');
+  castList.innerHTML = '';
+
+  for (const person of state.cast) {
+    const color = getCastColor(state, person.id, person.name);
+    const card = document.createElement('div');
+    card.className = `cast-item${person.present === false ? ' offscreen' : ''}`;
+    card.style.borderLeftColor = color;
+    card.innerHTML = `
+      <div class="cast-top">
+        <span class="cast-name-wrap">
+          <span class="cast-color-dot"></span>
+          <span class="cast-name"></span>
+        </span>
+        <span class="cast-badge ${person.present === false ? 'away' : ''}">${person.present === false ? 'Off-screen' : 'Here'}</span>
+      </div>
+      <div class="cast-role"></div>
+      <div class="cast-meters">
+        <div>
+          <div class="meter-label"><span>Warmth</span><span>${person.warmth}%</span></div>
+          <div class="meter-track"><div class="meter-fill warmth" style="width:${person.warmth}%"></div></div>
+        </div>
+        <div>
+          <div class="meter-label"><span>Tension</span><span>${person.tension}%</span></div>
+          <div class="meter-track"><div class="meter-fill tension" style="width:${person.tension}%"></div></div>
+        </div>
+      </div>
+      <div class="cast-impression"></div>
+    `;
+    card.querySelector('.cast-color-dot').style.background = color;
+    const nameEl = card.querySelector('.cast-name');
+    nameEl.textContent = person.name;
+    nameEl.style.color = color;
+    card.querySelector('.cast-role').textContent = person.role;
+    card.querySelector('.cast-impression').textContent = person.impression || '';
+    castList.appendChild(card);
+  }
+}
+
+function renderFeed() {
+  const feed = $('storyFeed');
+  feed.innerHTML = '';
+
+  state.messages.forEach((msg, index) => {
+    const box = document.createElement('article');
+    box.className = `msg ${msg.role}`;
+
+    const head = document.createElement('div');
+    head.className = 'msg-header';
+    const author = document.createElement('span');
+    author.className = 'msg-author';
+    author.textContent = msg.role === 'user' ? `${state.protagonist.name} (You)` : 'Scene';
+    const tag = document.createElement('span');
+    tag.textContent = msg.isImageOnly ? 'Image Prompt' : `Beat ${index + 1}`;
+    head.append(author, tag);
+    box.appendChild(head);
+
+    if (msg.text) {
+      const prose = document.createElement('div');
+      prose.className = 'msg-prose';
+      const paragraphs = String(msg.text).split(/\n\s*\n/).filter(Boolean);
+      for (const p of paragraphs) {
+        const pEl = document.createElement('p');
+        pEl.textContent = p.trim();
+        prose.appendChild(pEl);
+      }
+      box.appendChild(prose);
+    }
+
+    if (Array.isArray(msg.dialogue)) {
+      for (const d of msg.dialogue) {
+        if (!d?.line) continue;
+        const speakerColor = getCastColor(state, d.castId, d.name);
+        const db = document.createElement('div');
+        db.className = 'dialogue-block';
+        db.style.borderLeftColor = speakerColor;
+        const sp = document.createElement('div');
+        sp.className = 'dialogue-speaker';
+        sp.style.color = speakerColor;
+        sp.textContent = d.name || 'Someone';
+        const ln = document.createElement('div');
+        ln.className = 'dialogue-line';
+        ln.textContent = d.line;
+        db.append(sp, ln);
+        box.appendChild(db);
+      }
+    }
+
+    if (msg.imageUrl || msg.imageLoading) {
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-image-wrap';
+
+      if (msg.imageLoading) {
+        const loader = document.createElement('div');
+        loader.className = 'msg-image-loading';
+        loader.textContent = `Generating image: "${msg.imagePrompt}"...`;
+        wrap.appendChild(loader);
+      } else if (msg.imageUrl) {
+        const img = document.createElement('img');
+        img.src = msg.imageUrl;
+        img.alt = msg.imagePrompt || 'Scene illustration';
+        img.loading = 'lazy';
+        img.onerror = () => {
+          img.replaceWith(
+            Object.assign(document.createElement('div'), {
+              className: 'msg-image-loading',
+              textContent: 'Image service timed out or rate-limited — click Reroll to try again.'
+            })
+          );
+        };
+        wrap.appendChild(img);
+      }
+
+      const bar = document.createElement('div');
+      bar.className = 'msg-image-bar';
+      const cap = document.createElement('span');
+      cap.className = 'msg-image-caption';
+      cap.textContent = msg.imagePrompt || 'Generated image';
+      const rerollBtn = document.createElement('button');
+      rerollBtn.type = 'button';
+      rerollBtn.className = 'mini-btn';
+      rerollBtn.textContent = 'Reroll Image';
+      rerollBtn.addEventListener('click', () => attachImageToMessage(msg.id, msg.imagePrompt));
+      bar.append(cap, rerollBtn);
+      wrap.appendChild(bar);
+      box.appendChild(wrap);
+    } else if (msg.role === 'gm') {
+      const actions = document.createElement('div');
+      actions.className = 'msg-footer-actions';
+      const visBtn = document.createElement('button');
+      visBtn.type = 'button';
+      visBtn.className = 'mini-btn';
+      visBtn.textContent = 'Generate Scene Image';
+      visBtn.addEventListener('click', () => {
+        const fallbackPrompt =
+          msg.imagePrompt ||
+          `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, realistic candid 35mm photograph`;
+        attachImageToMessage(msg.id, fallbackPrompt);
+      });
+      actions.appendChild(visBtn);
+      box.appendChild(actions);
+    }
+
+    feed.appendChild(box);
+  });
+
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function updateSendButtonLabel() {
+  const btn = $('sendTurnBtn');
+  const hasText = $('playerInput').value.trim().length > 0;
+  btn.textContent = hasText ? 'Send' : 'Next';
+  btn.classList.toggle('is-next', !hasText);
+}
+
+function renderChoices() {
+  $('choiceAText').textContent = state.options?.A || 'Respond quietly.';
+  $('choiceBText').textContent = state.options?.B || 'Ask directly.';
+  $('choiceABtn').disabled = busy;
+  $('choiceBBtn').disabled = busy;
+  $('sendTurnBtn').disabled = busy;
+  $('undoBtn').disabled = busy || !state.undoSnapshot;
+  updateSendButtonLabel();
+}
+
+function renderPromptBox() {
+  $('masterPromptBox').value = state.masterPrompt || '';
+}
+
+function renderPresetsModal() {
+  const grid = $('presetGrid');
+  grid.innerHTML = '';
+  for (const preset of PRESET_SCENARIOS) {
+    const card = document.createElement('div');
+    card.className = 'preset-card';
+    card.innerHTML = `
+      <h4></h4>
+      <span class="tag" style="align-self:flex-start"></span>
+      <p></p>
+      <button type="button" class="btn primary compact-btn">Start This Story</button>
+    `;
+    card.querySelector('h4').textContent = preset.title;
+    card.querySelector('.tag').textContent = preset.vibe;
+    card.querySelector('p').textContent = preset.premise;
+    card.querySelector('button').addEventListener('click', () => {
+      state = createNewStoryState(preset.id);
+      closeModal('storiesModal');
+      renderAll();
+      showToast(`Started: ${preset.title}`);
+    });
+    grid.appendChild(card);
+  }
+}
+
+async function attachImageToMessage(msgId, promptText) {
+  const cleanPrompt = String(promptText || '').trim();
+  if (!cleanPrompt) return;
+  const target = state.messages.find((m) => m.id === msgId);
+  if (!target) return;
+
+  target.imagePrompt = cleanPrompt;
+  target.imageLoading = true;
+  renderFeed();
+
+  const url = hasBackend ? buildImageUrl(cleanPrompt) : buildDirectPollinationsUrl(cleanPrompt);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const msg = err?.error?.message || err?.error || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const dataUrl = await blobToDataUrl(blob);
+    target.imageUrl = dataUrl;
+    target.imageLoading = false;
+    renderFeed();
+    saveStoryState(state);
+    showToast('Image added to chat');
+  } catch (err) {
+    target.imageLoading = false;
+    renderFeed();
+    showToast(`Image failed: ${err.message}`);
+  }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function generateStandaloneChatImage(rawPrompt) {
+  const prompt = String(rawPrompt || '').trim();
+  if (!prompt) {
+    showToast('Enter an image prompt first');
+    return;
+  }
+
+  const msgId = `img_${Date.now().toString(36)}`;
+  state.messages.push({
+    id: msgId,
+    role: 'gm',
+    isImageOnly: true,
+    text: '',
+    dialogue: [],
+    imagePrompt: prompt,
+    imageUrl: '',
+    imageLoading: true,
+    timestamp: Date.now()
+  });
+  renderFeed();
+  $('imagineDrawer').classList.add('hidden');
+  $('imaginePromptInput').value = '';
+
+  await attachImageToMessage(msgId, prompt);
+}
+
+async function submitPlayerTurn(rawInput) {
+  if (busy) return;
+  const raw = String(rawInput || '').trim();
+  const trimmed = raw || '...';
+
+  // /img command directly in chat bar
+  if (/^\/img\s+/i.test(trimmed)) {
+    const imgPrompt = trimmed.replace(/^\/img\s+/i, '').trim();
+    $('playerInput').value = '';
+    await generateStandaloneChatImage(imgPrompt);
+    return;
+  }
+
+  // Expand standalone "A" or "B" shortcuts
+  let resolvedInput = trimmed;
+  if (/^a$/i.test(trimmed) && state.options?.A) {
+    resolvedInput = `[Option A] ${state.options.A}`;
+  } else if (/^b$/i.test(trimmed) && state.options?.B) {
+    resolvedInput = `[Option B] ${state.options.B}`;
+  }
+
+  state.undoSnapshot = snapshotForUndo(state);
+  state.messages.push({
+    id: `u_${Date.now().toString(36)}`,
+    role: 'user',
+    text: resolvedInput,
+    timestamp: Date.now()
+  });
+  $('playerInput').value = '';
+  busy = true;
+  renderAll();
+
+  try {
+    let payload;
+    if (settings.provider === 'offline') {
+      payload = runOfflineRpTurn(state, resolvedInput);
+    } else if (!hasBackend && settings.provider === 'groq') {
+      const data = await runDirectTurn({
+        playerInput: resolvedInput,
+        gameState: state,
+        history,
+        lengthMode: settings.lengthMode || 'standard',
+        llm: {
+          model: settings.model,
+          apiKey: settings.apiKey
+        }
+      });
+      payload = data.parsed;
+    } else {
+      const res = await fetch('/api/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerInput: resolvedInput,
+          gameState: state,
+          history,
+          lengthMode: settings.lengthMode || 'standard',
+          llm: {
+            provider: settings.provider,
+            model: settings.model,
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl
+          }
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      payload = data.parsed;
+    }
+
+    state.turn += 1;
+    applyStateChanges(state, payload.stateChanges || {}, payload);
+
+    state.messages.push({
+      id: `gm_${Date.now().toString(36)}`,
+      role: 'gm',
+      text: payload.narrative || 'The room shifts quietly around you.',
+      dialogue: Array.isArray(payload.dialogue) ? payload.dialogue : [],
+      imagePrompt: payload.imagePrompt || '',
+      imageUrl: '',
+      options: payload.options || state.options,
+      timestamp: Date.now()
+    });
+  } catch (err) {
+    state.messages.push({
+      id: `err_${Date.now().toString(36)}`,
+      role: 'gm',
+      text: `Could not reach AI engine (${err.message}). Check Model Settings or switch to Offline Demo Mode.`,
+      dialogue: [],
+      timestamp: Date.now()
+    });
+  } finally {
+    busy = false;
+    renderAll();
+  }
+}
+
+async function runBrainstorm() {
+  const btn = $('brainstormBtn');
+  const container = $('ideasContainer');
+  btn.disabled = true;
+  btn.textContent = 'Thinking...';
+  container.innerHTML = '<div class="empty-hint">Brainstorming grounded realistic ideas with your exact prompt format...</div>';
+
+  const direction = $('ideaDirection').value.trim();
+  const characterName = $('ideaName').value.trim();
+  const characterLook = $('ideaLook').value.trim();
+  const traits = $('ideaTraits').value.trim();
+
+  try {
+    let ideas = [];
+    if (settings.provider === 'offline') {
+      ideas = [createOfflineIdeaFallback({ direction, characterName, characterLook, traits })];
+    } else if (!hasBackend && settings.provider === 'groq') {
+      const data = await runDirectBrainstorm({
+        direction,
+        characterName,
+        characterLook,
+        traits,
+        llm: { model: settings.model, apiKey: settings.apiKey }
+      });
+      ideas = Array.isArray(data.parsed?.ideas) ? data.parsed.ideas : [];
+    } else {
+      const res = await fetch('/api/brainstorm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          direction,
+          characterName,
+          characterLook,
+          traits,
+          llm: {
+            provider: settings.provider,
+            model: settings.model,
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl
+          }
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      ideas = Array.isArray(data.parsed?.ideas) ? data.parsed.ideas : [];
+    }
+
+    latestIdeas = ideas;
+    renderBrainstormIdeas();
+  } catch (err) {
+    container.innerHTML = `<div class="empty-hint">Brainstorm failed: ${err.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Brainstorm Ideas';
+  }
+}
+
+function renderBrainstormIdeas() {
+  const container = $('ideasContainer');
+  container.innerHTML = '';
+  if (!latestIdeas.length) {
+    container.innerHTML = '<div class="empty-hint">No ideas returned yet. Try describing a vibe above.</div>';
+    return;
+  }
+
+  for (const idea of latestIdeas) {
+    const card = document.createElement('div');
+    card.className = 'idea-card';
+    card.innerHTML = `
+      <div class="idea-title"></div>
+      <div class="idea-vibe"></div>
+      <div class="idea-tagline"></div>
+      <div class="idea-actions">
+        <button type="button" class="btn secondary compact-btn copy-idea-btn">Copy Prompt</button>
+        <button type="button" class="btn primary compact-btn play-idea-btn">Play Scene 1</button>
+      </div>
+    `;
+    card.querySelector('.idea-title').textContent = idea.title || 'Untitled Concept';
+    card.querySelector('.idea-vibe').textContent = idea.vibe || 'Realistic Drama';
+    card.querySelector('.idea-tagline').textContent = idea.tagline || '';
+
+    card.querySelector('.copy-idea-btn').addEventListener('click', async () => {
+      await copyText(idea.masterPrompt || idea.tagline || '');
+      showToast('Copied concept prompt!');
+    });
+
+    card.querySelector('.play-idea-btn').addEventListener('click', () => {
+      state = buildStateFromTemplate(idea);
+      renderAll();
+      showToast(`Launched: ${state.title}`);
+    });
+
+    container.appendChild(card);
+  }
+}
+
+async function launchCustomWorldFromPrompt(promptText, extra = {}) {
+  const clean = String(promptText || '').trim();
+  if (!clean) {
+    showToast('Write or paste a story direction/prompt first');
+    return;
+  }
+
+  const launchBtn = $('buildCustomSceneBtn');
+  const pasteBtn = $('launchPastedPromptBtn');
+  launchBtn.disabled = true;
+  pasteBtn.disabled = true;
+
+  try {
+    let tpl;
+    if (settings.provider === 'offline') {
+      tpl = createOfflineIdeaFallback({ direction: clean, ...extra });
+    } else if (!hasBackend && settings.provider === 'groq') {
+      const data = await runDirectWorldGen({
+        promptText: clean,
+        characterName: extra.characterName || '',
+        characterLook: extra.characterLook || '',
+        characterTraits: extra.traits || '',
+        llm: { model: settings.model, apiKey: settings.apiKey }
+      });
+      tpl = data.parsed;
+    } else {
+      const res = await fetch('/api/generate-world', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          promptText: clean,
+          characterName: extra.characterName || '',
+          characterLook: extra.characterLook || '',
+          characterTraits: extra.traits || '',
+          llm: {
+            provider: settings.provider,
+            model: settings.model,
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl
+          }
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      tpl = data.parsed;
+    }
+
+    state = buildStateFromTemplate(tpl);
+    closeModal('storiesModal');
+    renderAll();
+    showToast(`Started: ${state.title}`);
+  } catch (err) {
+    showToast(`Could not build scene: ${err.message}`);
+  } finally {
+    launchBtn.disabled = false;
+    pasteBtn.disabled = false;
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const tmp = document.createElement('textarea');
+    tmp.value = text;
+    document.body.appendChild(tmp);
+    tmp.select();
+    document.execCommand('copy');
+    tmp.remove();
+  }
+}
+
+function openModal(id) {
+  $(id).classList.remove('hidden');
+}
+
+function closeModal(id) {
+  $(id).classList.add('hidden');
+}
+
+function syncSettingsModal() {
+  $('providerSelect').value = settings.provider || 'groq';
+  $('groqModelSelect').value = settings.model || 'openai/gpt-oss-120b';
+  $('groqApiKeyInput').value = settings.apiKey || '';
+  $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
+  $('lmModelInput').value = settings.model || 'local-model';
+  $('githubGistTokenInput').value = settings.githubToken || '';
+  toggleProviderFields();
+}
+
+function toggleProviderFields() {
+  const p = $('providerSelect').value;
+  $('groqFields').classList.toggle('hidden', p !== 'groq');
+  $('lmstudioFields').classList.toggle('hidden', p !== 'lmstudio');
+}
+
+function setRightDrawerTab(tabId) {
+  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === tabId));
+}
+
+function toggleRightDrawer(tabId = null) {
+  const ws = $('workspace');
+  const isOpen = ws.classList.contains('drawer-open');
+  if (tabId) {
+    const activeTab = document.querySelector('.tab-btn.active')?.dataset?.tab;
+    if (isOpen && activeTab === tabId) {
+      ws.classList.remove('drawer-open');
+    } else {
+      setRightDrawerTab(tabId);
+      ws.classList.add('drawer-open');
+    }
+  } else {
+    ws.classList.toggle('drawer-open');
+  }
+}
+
+function closeMenuDropdown() {
+  $('menuDropdown').classList.add('hidden');
+  $('menuToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
+async function openSavesModal() {
+  $('saveSlotNameInput').value = `${state.title} (Turn ${state.turn})`;
+  openModal('savesModal');
+  await refreshSavesList();
+}
+
+async function getAllSavesMap() {
+  if (!hasBackend) return readBrowserSaveMap();
+  const listRes = await fetch('/api/saves');
+  const listData = await listRes.json();
+  const map = {};
+  for (const s of listData.saves || []) {
+    const r = await fetch(`/api/saves/${encodeURIComponent(s.id)}`);
+    if (r.ok) {
+      const doc = await r.json();
+      map[doc.id] = doc;
+    }
+  }
+  return map;
+}
+
+async function refreshSavesList() {
+  const listEl = $('savesList');
+  listEl.innerHTML = '<div class="muted-small">Loading saves...</div>';
+  try {
+    let saves = [];
+    if (hasBackend) {
+      const res = await fetch('/api/saves');
+      const data = await res.json();
+      saves = Array.isArray(data.saves) ? data.saves : [];
+    } else {
+      saves = listBrowserSaves();
+    }
+    listEl.innerHTML = '';
+    if (!saves.length) {
+      listEl.innerHTML = '<div class="empty-hint">No saved roleplays yet. Name your current session above and click <strong>Save Current</strong>.</div>';
+      return;
+    }
+    for (const s of saves) {
+      const row = document.createElement('div');
+      row.className = 'save-row';
+      const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
+      row.innerHTML = `
+        <div>
+          <div class="save-row-title"></div>
+          <div class="save-row-meta"></div>
+        </div>
+        <div class="save-row-actions">
+          <button type="button" class="btn primary compact-btn load-save-btn">Load</button>
+          <button type="button" class="btn secondary compact-btn del-save-btn">Delete</button>
+        </div>
+      `;
+      row.querySelector('.save-row-title').textContent = s.name;
+      row.querySelector('.save-row-meta').textContent = `${s.protagonist || 'Protagonist'} · Turn ${s.turn || 1} · ${when}`;
+      row.querySelector('.load-save-btn').addEventListener('click', async () => {
+        let doc = null;
+        if (hasBackend) {
+          const loadRes = await fetch(`/api/saves/${encodeURIComponent(s.id)}`);
+          doc = await loadRes.json();
+        } else {
+          doc = readBrowserSaveMap()[s.id];
+        }
+        if (doc?.state) {
+          state = doc.state;
+          closeModal('savesModal');
+          renderAll();
+          showToast(`Loaded: ${s.name}`);
+        }
+      });
+      row.querySelector('.del-save-btn').addEventListener('click', async () => {
+        if (hasBackend) {
+          await fetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+        } else {
+          const map = readBrowserSaveMap();
+          delete map[s.id];
+          writeBrowserSaveMap(map);
+        }
+        await refreshSavesList();
+        showToast('Save deleted');
+      });
+      listEl.appendChild(row);
+    }
+  } catch (err) {
+    listEl.innerHTML = `<div class="empty-hint">Could not load saves: ${err.message}</div>`;
+  }
+}
+
+async function saveCurrentRoleplay() {
+  const nameInput = $('saveSlotNameInput');
+  const name = nameInput.value.trim() || `${state.title} (Turn ${state.turn})`;
+  const btn = $('saveSlotSubmitBtn');
+  btn.disabled = true;
+  try {
+    if (hasBackend) {
+      const res = await fetch('/api/saves', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, state })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    } else {
+      const map = readBrowserSaveMap();
+      const id = `${name.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 48)}_${Date.now().toString(36)}`;
+      map[id] = { id, name, updatedAt: Date.now(), state: structuredClone(state) };
+      writeBrowserSaveMap(map);
+    }
+    await refreshSavesList();
+    showToast(`Saved: ${name}`);
+  } catch (err) {
+    showToast(`Save failed: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function bindEvents() {
+  $('playerInput').addEventListener('input', updateSendButtonLabel);
+
+  $('composerForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitPlayerTurn($('playerInput').value);
+  });
+
+  $('playerInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submitPlayerTurn($('playerInput').value);
+    }
+  });
+
+  $('choiceABtn').addEventListener('click', () => {
+    submitPlayerTurn(`[Option A] ${state.options?.A || 'A'}`);
+  });
+
+  $('choiceBBtn').addEventListener('click', () => {
+    submitPlayerTurn(`[Option B] ${state.options?.B || 'B'}`);
+  });
+
+  $('undoBtn').addEventListener('click', () => {
+    if (!state.undoSnapshot) return;
+    state = state.undoSnapshot;
+    renderAll();
+    showToast('Undid last turn');
+  });
+
+  $('insertOocBtn').addEventListener('click', () => {
+    const ta = $('playerInput');
+    const cur = ta.value.trim();
+    ta.value = cur ? `${cur} ()` : '()';
+    ta.focus();
+    ta.setSelectionRange(ta.value.length - 1, ta.value.length - 1);
+  });
+
+  $('toggleImagineBtn').addEventListener('click', () => {
+    const drawer = $('imagineDrawer');
+    drawer.classList.toggle('hidden');
+    if (!drawer.classList.contains('hidden')) {
+      $('imaginePromptInput').focus();
+    }
+  });
+
+  $('closeImagineBtn').addEventListener('click', () => {
+    $('imagineDrawer').classList.add('hidden');
+  });
+
+  $('useSceneVisualBtn').addEventListener('click', () => {
+    const lastGm = [...state.messages].reverse().find((m) => m.role === 'gm' && m.imagePrompt);
+    $('imaginePromptInput').value =
+      lastGm?.imagePrompt ||
+      `${state.scene.location}, ${state.protagonist.look}, ${state.scene.atmosphere}, candid 35mm photograph`;
+  });
+
+  $('generateImageBtn').addEventListener('click', () => {
+    generateStandaloneChatImage($('imaginePromptInput').value);
+  });
+
+  $('imaginePromptInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      generateStandaloneChatImage($('imaginePromptInput').value);
+    }
+  });
+
+  // Prose length toggle
+  document.querySelectorAll('.len-btn').forEach((btn) => {
+    if (btn.dataset.len === (settings.lengthMode || 'standard')) btn.classList.add('active');
+    else btn.classList.remove('active');
+
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.len-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      settings.lengthMode = btn.dataset.len;
+      saveSettings();
+    });
+  });
+
+  // Right panel tabs & close button
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setRightDrawerTab(btn.dataset.tab));
+  });
+
+  $('closeRightDrawerBtn').addEventListener('click', () => {
+    $('workspace').classList.remove('drawer-open');
+  });
+
+  // Hamburger dropdown
+  $('menuToggleBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const dd = $('menuDropdown');
+    const willOpen = dd.classList.contains('hidden');
+    dd.classList.toggle('hidden', !willOpen);
+    $('menuToggleBtn').setAttribute('aria-expanded', String(willOpen));
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.menu-wrap')) closeMenuDropdown();
+  });
+
+  $('menuPromptBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    toggleRightDrawer('promptTab');
+  });
+
+  $('menuBrainstormBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    toggleRightDrawer('brainstormTab');
+  });
+
+  $('menuSavesBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    openSavesModal();
+  });
+
+  $('menuPresetsBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    openModal('storiesModal');
+  });
+
+  $('menuSettingsBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    syncSettingsModal();
+    openModal('settingsModal');
+  });
+
+  $('menuExportBtn').addEventListener('click', () => {
+    closeMenuDropdown();
+    const md = exportStoryMarkdown(state);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+
+  $('quickSaveBtn').addEventListener('click', openSavesModal);
+  $('saveSlotSubmitBtn').addEventListener('click', saveCurrentRoleplay);
+
+  $('downloadSaveJsonBtn').addEventListener('click', () => {
+    const payload = JSON.stringify({ name: state.title, updatedAt: Date.now(), state }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-save.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+
+  $('importSaveJsonInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const importedState = parsed?.state || parsed;
+      if (!importedState?.protagonist) throw new Error('Invalid save file');
+      state = importedState;
+      closeModal('savesModal');
+      renderAll();
+      showToast(`Imported: ${state.title}`);
+    } catch (err) {
+      showToast(`Import failed: ${err.message}`);
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  $('pushGistBtn').addEventListener('click', async () => {
+    if (!settings.githubToken) {
+      showToast('Add a GitHub token (gist scope) in Model Settings first');
+      return;
+    }
+    try {
+      const map = await getAllSavesMap();
+      const newGistId = await pushSavesToGithubGist({
+        token: settings.githubToken,
+        gistId: settings.gistId,
+        savesMap: map
+      });
+      settings.gistId = newGistId;
+      saveSettings();
+      showToast('Synced saves to Private GitHub Gist!');
+    } catch (err) {
+      showToast(`Gist sync failed: ${err.message}`);
+    }
+  });
+
+  $('pullGistBtn').addEventListener('click', async () => {
+    if (!settings.githubToken) {
+      showToast('Add a GitHub token (gist scope) in Model Settings first');
+      return;
+    }
+    try {
+      const { gistId, savesMap } = await pullSavesFromGithubGist({
+        token: settings.githubToken,
+        gistId: settings.gistId
+      });
+      if (gistId) {
+        settings.gistId = gistId;
+        saveSettings();
+      }
+      const entries = Object.values(savesMap || {});
+      if (hasBackend) {
+        for (const doc of entries) {
+          await fetch('/api/saves', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: doc.id, name: doc.name, state: doc.state })
+          });
+        }
+      } else {
+        const merged = { ...readBrowserSaveMap(), ...savesMap };
+        writeBrowserSaveMap(merged);
+      }
+      await refreshSavesList();
+      showToast(`Pulled ${entries.length} save(s) from GitHub Gist`);
+    } catch (err) {
+      showToast(`Gist pull failed: ${err.message}`);
+    }
+  });
+
+  $('copyPromptBtn').addEventListener('click', async () => {
+    await copyText($('masterPromptBox').value);
+    showToast('Master Prompt copied to clipboard!');
+  });
+
+  $('savePromptBtn').addEventListener('click', () => {
+    state.masterPrompt = $('masterPromptBox').value;
+    saveStoryState(state);
+    showToast('Updated story prompt rules');
+  });
+
+  $('brainstormBtn').addEventListener('click', runBrainstorm);
+
+  $('buildCustomSceneBtn').addEventListener('click', () => {
+    launchCustomWorldFromPrompt($('ideaDirection').value, {
+      characterName: $('ideaName').value,
+      characterLook: $('ideaLook').value,
+      traits: $('ideaTraits').value
+    });
+  });
+
+  $('launchPastedPromptBtn').addEventListener('click', () => {
+    launchCustomWorldFromPrompt($('pasteCustomPrompt').value);
+  });
+
+  $('engineStatusBtn').addEventListener('click', () => {
+    syncSettingsModal();
+    openModal('settingsModal');
+  });
+
+  $('providerSelect').addEventListener('change', toggleProviderFields);
+
+  $('saveSettingsBtn').addEventListener('click', () => {
+    const provider = $('providerSelect').value;
+    settings.provider = provider;
+    settings.githubToken = $('githubGistTokenInput').value.trim();
+    if (provider === 'groq') {
+      settings.model = $('groqModelSelect').value;
+      settings.apiKey = $('groqApiKeyInput').value.trim();
+    } else if (provider === 'lmstudio') {
+      settings.baseUrl = $('lmUrlInput').value.trim();
+      settings.model = $('lmModelInput').value.trim() || 'local-model';
+    }
+    saveSettings();
+    updateEngineBadge();
+    closeModal('settingsModal');
+    showToast('Settings saved');
+  });
+
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.close));
+  });
+}
+
+async function initHealth() {
+  try {
+    const res = await fetch('/api/health');
+    if (res.ok) {
+      const data = await res.json();
+      hasBackend = Boolean(data.ok);
+      hasEnvGroqKey = Boolean(data.hasEnvGroqKey);
+      if (hasEnvGroqKey && settings.provider === 'offline') {
+        settings.provider = 'groq';
+        settings.model = settings.model || 'openai/gpt-oss-120b';
+        saveSettings();
+      }
+    }
+  } catch {
+    hasBackend = false;
+    hasEnvGroqKey = false;
+  }
+
+  if (hasBackend) {
+    try {
+      const mRes = await fetch('/api/models');
+      const mData = await mRes.json();
+      if (Array.isArray(mData.models) && mData.models.length > 0) {
+        const sel = $('groqModelSelect');
+        sel.innerHTML = '';
+        for (const m of mData.models) {
+          const opt = document.createElement('option');
+          opt.value = m;
+          opt.textContent = m === 'openai/gpt-oss-120b' ? `${m} (Recommended)` : m;
+          sel.appendChild(opt);
+        }
+        if (!mData.models.includes(settings.model)) {
+          settings.model = mData.models.includes('openai/gpt-oss-120b') ? 'openai/gpt-oss-120b' : mData.models[0];
+          saveSettings();
+        }
+      }
+    } catch {
+      // ignore model list errors
+    }
+  }
+
+  updateEngineBadge();
+}
+
+bindEvents();
+renderAll();
+initHealth();

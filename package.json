@@ -1,0 +1,10 @@
+{
+  "name": "worldstate-rp",
+  "version": "1.0.0",
+  "description": "Multi-genre AI roleplay simulator with persistent world state, d20 skill checks, custom scenario generator, and Groq API support.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

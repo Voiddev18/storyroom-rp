@@ -1,0 +1,436 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  buildBrainstormPrompt,
+  buildTurnSystemPrompt,
+  buildWorldGenPrompt,
+  extractJsonObject
+} from './public/js/prompts.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const SAVES_DIR = path.join(__dirname, 'saves');
+const PORT = Number(process.env.PORT || 3456);
+const HOST = '127.0.0.1';
+
+// Load local .env if present without overriding existing environment variables
+try {
+  const envText = await fs.readFile(path.join(__dirname, '.env'), 'utf8');
+  for (const rawLine of envText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq > 0) {
+      const k = line.slice(0, eq).trim();
+      const v = line.slice(eq + 1).trim();
+      if (!(k in process.env)) process.env[k] = v;
+    }
+  }
+} catch {
+  // .env is optional
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8'
+};
+
+function sendJson(res, statusCode, data) {
+  const payload = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload),
+    'Cache-Control': 'no-store'
+  });
+  res.end(payload);
+}
+
+async function readJsonBody(req, maxBytes = 512_000) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error('Request body too large');
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function callLlmProvider({ provider, apiKey, baseUrl, model, temperature, maxTokens = 2000, messages }) {
+  const resolvedUrl =
+    provider === 'lmstudio'
+      ? (baseUrl || 'http://127.0.0.1:1234/v1/chat/completions')
+      : 'https://api.groq.com/openai/v1/chat/completions';
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (provider !== 'lmstudio') {
+    const key = apiKey || process.env.GROQ_API_KEY;
+    if (!key) {
+      const err = new Error('Missing Groq API key');
+      err.statusCode = 400;
+      throw err;
+    }
+    headers.Authorization = `Bearer ${key}`;
+  }
+
+  const body = {
+    model: model || (provider === 'lmstudio' ? 'local-model' : 'openai/gpt-oss-120b'),
+    temperature: typeof temperature === 'number' ? temperature : 0.85,
+    max_tokens: maxTokens,
+    messages
+  };
+
+  if (provider !== 'lmstudio') {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45_000);
+
+  try {
+    const response = await fetch(resolvedUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const msg = data?.error?.message || `Provider returned HTTP ${response.status}`;
+      const err = new Error(msg);
+      err.statusCode = response.status;
+      throw err;
+    }
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) throw new Error('Empty response from model');
+    return {
+      parsed: extractJsonObject(content),
+      usage: data.usage || null,
+      model: data.model || body.model
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function handleImageProxy(req, res, requestUrl) {
+  const prompt = (requestUrl.searchParams.get('prompt') || '').trim();
+  if (!prompt) {
+    return sendJson(res, 400, { error: 'prompt query parameter is required' });
+  }
+  const width = clampInt(requestUrl.searchParams.get('width'), 256, 1024, 768);
+  const height = clampInt(requestUrl.searchParams.get('height'), 256, 1024, 512);
+  const seed = clampInt(requestUrl.searchParams.get('seed'), 1, 9_999_999, Math.floor(Math.random() * 9_000_000) + 1);
+
+  const styledPrompt = `${prompt}, realistic candid photography, natural lighting, 35mm film grain, unposed`;
+  const upstreamUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(styledPrompt)}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45_000);
+  try {
+    let upstream = await fetch(upstreamUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'StoryroomRP/1.0' }
+    });
+    if (upstream.status === 503) {
+      await new Promise((r) => setTimeout(r, 1200));
+      upstream = await fetch(upstreamUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'StoryroomRP/1.0' }
+      });
+    }
+    if (!upstream.ok) {
+      const errBody = await upstream.json().catch(() => null);
+      const errMsg = errBody?.error?.message || `Image generator returned HTTP ${upstream.status}`;
+      const status = upstream.status === 402 ? 429 : 502;
+      return sendJson(res, status, { error: errMsg });
+    }
+    const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+    if (!contentType.startsWith('image/')) {
+      return sendJson(res, 502, { error: 'Image generator did not return an image' });
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': buf.length,
+      'Cache-Control': 'public, max-age=3600'
+    });
+    res.end(buf);
+  } catch (err) {
+    const code = err.name === 'AbortError' ? 504 : 502;
+    return sendJson(res, code, { error: err.message || 'Image generation failed' });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Number.parseInt(val, 10);
+  if (Number.isNaN(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+async function handleApi(req, res, requestUrl) {
+  const pathname = requestUrl.pathname;
+
+  if (req.method === 'GET' && pathname === '/api/health') {
+    return sendJson(res, 200, {
+      ok: true,
+      hasEnvGroqKey: Boolean(process.env.GROQ_API_KEY),
+      node: process.version
+    });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/models') {
+    try {
+      const key = process.env.GROQ_API_KEY;
+      if (!key) return sendJson(res, 200, { models: [] });
+      const response = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${key}` }
+      });
+      const data = await response.json().catch(() => ({}));
+      const skip = /whisper|guard|orpheus/i;
+      const models = (data.data || [])
+        .map((m) => m.id)
+        .filter((id) => !skip.test(id))
+        .sort();
+      return sendJson(res, 200, { models });
+    } catch {
+      return sendJson(res, 200, { models: [] });
+    }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/image') {
+    return handleImageProxy(req, res, requestUrl);
+  }
+
+  if (req.method === 'POST' && pathname === '/api/turn') {
+    try {
+      const body = await readJsonBody(req);
+      const { playerInput, gameState, history = [], llm = {}, lengthMode = 'standard' } = body;
+      if (!playerInput || !gameState) {
+        return sendJson(res, 400, { error: 'playerInput and gameState are required' });
+      }
+
+      const systemPrompt = buildTurnSystemPrompt(gameState, playerInput, lengthMode);
+      const messages = [
+        { role: 'system', content: systemPrompt },
+        ...(Array.isArray(history) ? history.slice(-12) : []),
+        { role: 'user', content: String(playerInput).slice(0, 2000) }
+      ];
+
+      const result = await callLlmProvider({
+        provider: llm.provider || 'groq',
+        apiKey: llm.apiKey || '',
+        baseUrl: llm.baseUrl || '',
+        model: llm.model || 'openai/gpt-oss-120b',
+        temperature: llm.temperature,
+        maxTokens: lengthMode === 'cinematic' ? 2200 : 1700,
+        messages
+      });
+
+      return sendJson(res, 200, result);
+    } catch (err) {
+      const code = err.statusCode || (err.name === 'AbortError' ? 504 : 500);
+      return sendJson(res, code, { error: err.message || 'Turn failed' });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/brainstorm') {
+    try {
+      const body = await readJsonBody(req);
+      const { direction = '', characterName = '', characterLook = '', traits = '', llm = {} } = body;
+      const result = await callLlmProvider({
+        provider: llm.provider || 'groq',
+        apiKey: llm.apiKey || '',
+        baseUrl: llm.baseUrl || '',
+        model: llm.model || 'openai/gpt-oss-120b',
+        temperature: 0.92,
+        maxTokens: 3200,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a grounded realistic interactive fiction designer. Output strictly valid JSON with realistic contemporary concepts only.'
+          },
+          {
+            role: 'user',
+            content: buildBrainstormPrompt({ direction, characterName, characterLook, traits })
+          }
+        ]
+      });
+
+      return sendJson(res, 200, result);
+    } catch (err) {
+      const code = err.statusCode || (err.name === 'AbortError' ? 504 : 500);
+      return sendJson(res, code, { error: err.message || 'Brainstorm failed' });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/generate-world') {
+    try {
+      const body = await readJsonBody(req);
+      const { promptText, characterName = '', characterLook = '', characterTraits = '', llm = {} } = body;
+      if (!promptText) {
+        return sendJson(res, 400, { error: 'promptText is required' });
+      }
+
+      const result = await callLlmProvider({
+        provider: llm.provider || 'groq',
+        apiKey: llm.apiKey || '',
+        baseUrl: llm.baseUrl || '',
+        model: llm.model || 'openai/gpt-oss-120b',
+        temperature: 0.88,
+        maxTokens: 2200,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a grounded contemporary roleplay designer. Output strictly valid JSON.'
+          },
+          {
+            role: 'user',
+            content: buildWorldGenPrompt(promptText, characterName, characterLook, characterTraits)
+          }
+        ]
+      });
+
+      return sendJson(res, 200, result);
+    } catch (err) {
+      const code = err.statusCode || (err.name === 'AbortError' ? 504 : 500);
+      return sendJson(res, code, { error: err.message || 'Scene creation failed' });
+    }
+  }
+
+  if (pathname === '/api/saves' || pathname.startsWith('/api/saves/')) {
+    return handleSavesApi(req, res, pathname);
+  }
+
+  return sendJson(res, 404, { error: 'Unknown API endpoint' });
+}
+
+function sanitizeSaveId(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .slice(0, 64);
+}
+
+async function handleSavesApi(req, res, pathname) {
+  await fs.mkdir(SAVES_DIR, { recursive: true });
+
+  if (req.method === 'GET' && pathname === '/api/saves') {
+    const entries = await fs.readdir(SAVES_DIR).catch(() => []);
+    const saves = [];
+    for (const file of entries) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const raw = await fs.readFile(path.join(SAVES_DIR, file), 'utf8');
+        const doc = JSON.parse(raw);
+        saves.push({
+          id: doc.id || file.replace(/\.json$/, ''),
+          name: doc.name || doc.state?.title || 'Untitled Save',
+          title: doc.state?.title || 'Story',
+          protagonist: doc.state?.protagonist?.name || 'Protagonist',
+          turn: doc.state?.turn || 1,
+          updatedAt: doc.updatedAt || 0
+        });
+      } catch {
+        // skip corrupted save
+      }
+    }
+    saves.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return sendJson(res, 200, { saves });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/saves') {
+    try {
+      const body = await readJsonBody(req, 15_000_000);
+      const { id, name, state } = body;
+      if (!state || !state.protagonist) {
+        return sendJson(res, 400, { error: 'Valid story state is required' });
+      }
+      const saveName = String(name || state.title || 'Saved Roleplay').trim().slice(0, 80);
+      const saveId = sanitizeSaveId(id || `${saveName}_${Date.now().toString(36)}`);
+      const doc = {
+        id: saveId,
+        name: saveName,
+        updatedAt: Date.now(),
+        state
+      };
+      await fs.writeFile(path.join(SAVES_DIR, `${saveId}.json`), JSON.stringify(doc), 'utf8');
+      return sendJson(res, 200, {
+        save: {
+          id: doc.id,
+          name: doc.name,
+          title: state.title,
+          protagonist: state.protagonist?.name,
+          turn: state.turn,
+          updatedAt: doc.updatedAt
+        }
+      });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message || 'Save failed' });
+    }
+  }
+
+  const rawId = pathname.slice('/api/saves/'.length);
+  const saveId = sanitizeSaveId(rawId);
+  if (!saveId) return sendJson(res, 400, { error: 'Invalid save ID' });
+  const filePath = path.join(SAVES_DIR, `${saveId}.json`);
+
+  if (req.method === 'GET') {
+    try {
+      const raw = await fs.readFile(filePath, 'utf8');
+      return sendJson(res, 200, JSON.parse(raw));
+    } catch {
+      return sendJson(res, 404, { error: 'Save not found' });
+    }
+  }
+
+  if (req.method === 'DELETE') {
+    await fs.unlink(filePath).catch(() => {});
+    return sendJson(res, 200, { ok: true });
+  }
+
+  return sendJson(res, 405, { error: 'Method not allowed' });
+}
+
+async function handleStatic(res, pathname) {
+  const safePath = pathname === '/' ? '/index.html' : pathname;
+  const resolved = path.resolve(PUBLIC_DIR, `.${safePath}`);
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  try {
+    const data = await fs.readFile(resolved);
+    const ext = path.extname(resolved);
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store'
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const requestUrl = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+  if (requestUrl.pathname.startsWith('/api/')) {
+    return handleApi(req, res, requestUrl);
+  }
+  return handleStatic(res, requestUrl.pathname);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Storyroom RP server listening at http://${HOST}:${PORT}`);
+});
