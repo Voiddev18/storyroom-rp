@@ -52,6 +52,7 @@ let hasEnvGroqKey = false;
 let hasBackend = false;
 let hasCloudSaves = false;
 let latestIdeas = [];
+let cachedSaves = [];
 
 function importHashCredentials() {
   const hash = String(window.location.hash || '').replace(/^#/, '');
@@ -688,7 +689,8 @@ function syncSettingsModal() {
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
   $('lmModelInput').value = settings.model || 'local-model';
   $('githubGistTokenInput').value = settings.githubToken || '';
-  $('copyPhoneLinkBtn').classList.toggle('hidden', !(hasEnvGroqKey || settings.apiKey));
+  const isLocalhost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+  $('copyPhoneLinkBtn').classList.toggle('hidden', !(isLocalhost && (hasEnvGroqKey || settings.apiKey)));
   toggleProviderFields();
 }
 
@@ -745,9 +747,63 @@ async function getAllSavesMap() {
   return map;
 }
 
-async function refreshSavesList() {
+function renderSavesRows(saves) {
   const listEl = $('savesList');
-  listEl.innerHTML = '<div class="muted-small">Loading saves...</div>';
+  listEl.innerHTML = '';
+  if (!saves.length) {
+    listEl.innerHTML = '<div class="empty-hint">No saved roleplays yet. Name your current session above and click <strong>Save Current</strong>.</div>';
+    return;
+  }
+  for (const s of saves) {
+    const row = document.createElement('div');
+    row.className = 'save-row';
+    const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
+    row.innerHTML = `
+      <div>
+        <div class="save-row-title"></div>
+        <div class="save-row-meta"></div>
+      </div>
+      <div class="save-row-actions">
+        <button type="button" class="btn primary compact-btn load-save-btn">Load</button>
+        <button type="button" class="btn secondary compact-btn del-save-btn">Delete</button>
+      </div>
+    `;
+    row.querySelector('.save-row-title').textContent = s.name;
+    row.querySelector('.save-row-meta').textContent = `${s.protagonist || 'Protagonist'} · Turn ${s.turn || 1} · ${when}`;
+    row.querySelector('.load-save-btn').addEventListener('click', async () => {
+      let doc = null;
+      if (hasCloudSaves) {
+        const loadRes = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
+        doc = await loadRes.json();
+      } else {
+        doc = readBrowserSaveMap()[s.id];
+      }
+      if (doc?.state) {
+        state = doc.state;
+        closeModal('savesModal');
+        renderAll();
+        showToast(`Loaded: ${s.name}`);
+      }
+    });
+    row.querySelector('.del-save-btn').addEventListener('click', async () => {
+      if (hasCloudSaves) {
+        await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+      } else {
+        const map = readBrowserSaveMap();
+        delete map[s.id];
+        writeBrowserSaveMap(map);
+      }
+      cachedSaves = cachedSaves.filter((x) => x.id !== s.id);
+      renderSavesRows(cachedSaves);
+      showToast('Save deleted');
+    });
+    listEl.appendChild(row);
+  }
+}
+
+async function refreshSavesList(optimisticSave = null) {
+  const listEl = $('savesList');
+  if (!optimisticSave) listEl.innerHTML = '<div class="muted-small">Loading saves...</div>';
   try {
     let saves = [];
     if (hasCloudSaves) {
@@ -757,55 +813,11 @@ async function refreshSavesList() {
     } else {
       saves = listBrowserSaves();
     }
-    listEl.innerHTML = '';
-    if (!saves.length) {
-      listEl.innerHTML = '<div class="empty-hint">No saved roleplays yet. Name your current session above and click <strong>Save Current</strong>.</div>';
-      return;
+    if (optimisticSave && !saves.some((x) => x.id === optimisticSave.id)) {
+      saves = [optimisticSave, ...saves];
     }
-    for (const s of saves) {
-      const row = document.createElement('div');
-      row.className = 'save-row';
-      const when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
-      row.innerHTML = `
-        <div>
-          <div class="save-row-title"></div>
-          <div class="save-row-meta"></div>
-        </div>
-        <div class="save-row-actions">
-          <button type="button" class="btn primary compact-btn load-save-btn">Load</button>
-          <button type="button" class="btn secondary compact-btn del-save-btn">Delete</button>
-        </div>
-      `;
-      row.querySelector('.save-row-title').textContent = s.name;
-      row.querySelector('.save-row-meta').textContent = `${s.protagonist || 'Protagonist'} · Turn ${s.turn || 1} · ${when}`;
-      row.querySelector('.load-save-btn').addEventListener('click', async () => {
-        let doc = null;
-        if (hasCloudSaves) {
-          const loadRes = await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`);
-          doc = await loadRes.json();
-        } else {
-          doc = readBrowserSaveMap()[s.id];
-        }
-        if (doc?.state) {
-          state = doc.state;
-          closeModal('savesModal');
-          renderAll();
-          showToast(`Loaded: ${s.name}`);
-        }
-      });
-      row.querySelector('.del-save-btn').addEventListener('click', async () => {
-        if (hasCloudSaves) {
-          await apiFetch(`/api/saves/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
-        } else {
-          const map = readBrowserSaveMap();
-          delete map[s.id];
-          writeBrowserSaveMap(map);
-        }
-        await refreshSavesList();
-        showToast('Save deleted');
-      });
-      listEl.appendChild(row);
-    }
+    cachedSaves = saves;
+    renderSavesRows(saves);
   } catch (err) {
     listEl.innerHTML = `<div class="empty-hint">Could not load saves: ${err.message}</div>`;
   }
@@ -817,6 +829,7 @@ async function saveCurrentRoleplay() {
   const btn = $('saveSlotSubmitBtn');
   btn.disabled = true;
   try {
+    let savedMeta = null;
     if (hasCloudSaves) {
       const res = await apiFetch('/api/saves', {
         method: 'POST',
@@ -825,13 +838,16 @@ async function saveCurrentRoleplay() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      savedMeta = data.save || null;
     } else {
       const map = readBrowserSaveMap();
       const id = `${name.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 48)}_${Date.now().toString(36)}`;
-      map[id] = { id, name, updatedAt: Date.now(), state: structuredClone(state) };
+      const doc = { id, name, updatedAt: Date.now(), state: structuredClone(state) };
+      map[id] = doc;
       writeBrowserSaveMap(map);
+      savedMeta = { id, name, protagonist: state.protagonist?.name, turn: state.turn, updatedAt: doc.updatedAt };
     }
-    await refreshSavesList();
+    await refreshSavesList(savedMeta);
     showToast(`Saved: ${name}`);
   } catch (err) {
     showToast(`Save failed: ${err.message}`);
