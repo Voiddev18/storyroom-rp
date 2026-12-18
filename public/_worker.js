@@ -2,7 +2,9 @@ import {
   buildBrainstormPrompt,
   buildTurnSystemPrompt,
   buildWorldGenPrompt,
-  extractJsonObject
+  extractJsonObject,
+  filterAbacusModels,
+  filterGroqModels
 } from './js/prompts.js';
 
 function jsonResponse(data, status = 200) {
@@ -47,23 +49,27 @@ function sanitizeSaveId(raw) {
     .slice(0, 64);
 }
 
-async function callGroq(env, { apiKey, model, temperature, maxTokens = 2000, messages }) {
-  const key = apiKey || env.GROQ_API_KEY;
+async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperature, maxTokens = 2000, messages }) {
+  const isAbacus = provider === 'abacus';
+  const endpoint = isAbacus
+    ? 'https://routellm.abacus.ai/v1/chat/completions'
+    : 'https://api.groq.com/openai/v1/chat/completions';
+  const key = apiKey || (isAbacus ? env.ABACUS_API_KEY : env.GROQ_API_KEY);
   if (!key) {
-    const err = new Error('Missing GROQ_API_KEY secret on Cloudflare');
+    const err = new Error(isAbacus ? 'Missing ABACUS_API_KEY secret on Cloudflare' : 'Missing GROQ_API_KEY secret on Cloudflare');
     err.statusCode = 400;
     throw err;
   }
 
   const body = {
-    model: model || 'openai/gpt-oss-120b',
+    model: model || (isAbacus ? 'zai-org/GLM-5.3' : 'openai/gpt-oss-120b'),
     temperature: typeof temperature === 'number' ? temperature : 0.85,
     max_tokens: maxTokens,
     response_format: { type: 'json_object' },
     messages
   };
 
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -74,7 +80,7 @@ async function callGroq(env, { apiKey, model, temperature, maxTokens = 2000, mes
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data?.error?.message || `Groq returned HTTP ${res.status}`);
+    const err = new Error(data?.error?.message || `${isAbacus ? 'Abacus AI' : 'Groq'} returned HTTP ${res.status}`);
     err.statusCode = res.status;
     throw err;
   }
@@ -261,6 +267,7 @@ export default {
       return jsonResponse({
         ok: true,
         hasEnvGroqKey: Boolean(env.GROQ_API_KEY),
+        hasEnvAbacusKey: Boolean(env.ABACUS_API_KEY),
         requiresPasscode,
         passcodeValid,
         hasCloudSaves: Boolean(env.SAVES_KV),
@@ -273,18 +280,21 @@ export default {
     }
 
     if (request.method === 'GET' && pathname === '/api/models') {
-      try {
-        if (!env.GROQ_API_KEY) return jsonResponse({ models: [] });
-        const r = await fetch('https://api.groq.com/openai/v1/models', {
-          headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` }
-        });
-        const data = await r.json().catch(() => ({}));
-        const skip = /whisper|guard|orpheus/i;
-        const models = (data.data || []).map((m) => m.id).filter((id) => !skip.test(id)).sort();
-        return jsonResponse({ models });
-      } catch {
-        return jsonResponse({ models: [] });
-      }
+      const [groqList, abacusList] = await Promise.all([
+        env.GROQ_API_KEY
+          ? fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` } })
+              .then((r) => r.json())
+              .then((d) => filterGroqModels((d.data || []).map((m) => m.id)))
+              .catch(() => [])
+          : [],
+        env.ABACUS_API_KEY
+          ? fetch('https://routellm.abacus.ai/v1/models', { headers: { Authorization: `Bearer ${env.ABACUS_API_KEY}` } })
+              .then((r) => r.json())
+              .then((d) => filterAbacusModels((d.data || []).map((m) => m.id)))
+              .catch(() => [])
+          : []
+      ]);
+      return jsonResponse({ models: groqList, abacusModels: abacusList });
     }
 
     if (request.method === 'GET' && pathname === '/api/image') {
@@ -298,11 +308,12 @@ export default {
         if (!playerInput || !gameState) {
           return jsonResponse({ error: 'playerInput and gameState are required' }, 400);
         }
-        const result = await callGroq(env, {
+        const result = await callLlmProvider(env, {
+          provider: llm.provider || 'groq',
           apiKey: llm.apiKey || '',
-          model: llm.model || 'openai/gpt-oss-120b',
+          model: llm.model,
           temperature: llm.temperature,
-          maxTokens: lengthMode === 'cinematic' ? 2200 : 1700,
+          maxTokens: lengthMode === 'cinematic' ? 2400 : 1900,
           messages: [
             { role: 'system', content: buildTurnSystemPrompt(gameState, playerInput, lengthMode) },
             ...(Array.isArray(history) ? history.slice(-12) : []),
@@ -319,9 +330,10 @@ export default {
       try {
         const body = await request.json().catch(() => ({}));
         const { direction = '', characterName = '', characterLook = '', traits = '', llm = {} } = body;
-        const result = await callGroq(env, {
+        const result = await callLlmProvider(env, {
+          provider: llm.provider || 'groq',
           apiKey: llm.apiKey || '',
-          model: llm.model || 'openai/gpt-oss-120b',
+          model: llm.model,
           temperature: 0.92,
           maxTokens: 3200,
           messages: [
@@ -343,11 +355,12 @@ export default {
         const body = await request.json().catch(() => ({}));
         const { promptText, characterName = '', characterLook = '', characterTraits = '', llm = {} } = body;
         if (!promptText) return jsonResponse({ error: 'promptText is required' }, 400);
-        const result = await callGroq(env, {
+        const result = await callLlmProvider(env, {
+          provider: llm.provider || 'groq',
           apiKey: llm.apiKey || '',
-          model: llm.model || 'openai/gpt-oss-120b',
+          model: llm.model,
           temperature: 0.88,
-          maxTokens: 2200,
+          maxTokens: 2400,
           messages: [
             { role: 'system', content: 'You are a grounded contemporary roleplay designer. Output strictly valid JSON.' },
             { role: 'user', content: buildWorldGenPrompt(promptText, characterName, characterLook, characterTraits) }

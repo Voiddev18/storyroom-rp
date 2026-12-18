@@ -34,10 +34,15 @@ function loadSettings() {
     // ignore
   }
   return {
-    provider: 'groq',
-    model: 'openai/gpt-oss-120b',
+    provider: 'abacus',
+    manualProvider: false,
+    model: 'zai-org/GLM-5.3',
+    abacusModel: 'zai-org/GLM-5.3',
+    groqModel: 'openai/gpt-oss-120b',
     apiKey: '',
+    abacusApiKey: '',
     baseUrl: 'http://127.0.0.1:1234/v1/chat/completions',
+    lmModel: 'local-model',
     githubToken: '',
     gistId: '',
     passcode: '',
@@ -46,13 +51,20 @@ function loadSettings() {
 }
 
 let settings = loadSettings();
-let state = loadSavedState() || createNewStoryState(PRESET_SCENARIOS[0].id);
+const initialLocalSave = loadSavedState();
+const hadLocalDraftOnBoot = Boolean(initialLocalSave);
+let state = initialLocalSave || createNewStoryState(PRESET_SCENARIOS[0].id);
 let busy = false;
 let hasEnvGroqKey = false;
+let hasEnvAbacusKey = false;
 let hasBackend = false;
 let hasCloudSaves = false;
+let appUnlocked = false;
 let latestIdeas = [];
 let cachedSaves = [];
+let numpadCode = '';
+let autosaveTimer = null;
+let lastAutosaveLabel = '';
 
 function importHashCredentials() {
   const hash = String(window.location.hash || '').replace(/^#/, '');
@@ -101,6 +113,28 @@ function saveSettings() {
   }
 }
 
+function getActiveLlmConfig() {
+  if (settings.provider === 'abacus') {
+    return {
+      provider: 'abacus',
+      model: settings.abacusModel || 'zai-org/GLM-5.3',
+      apiKey: settings.abacusApiKey || ''
+    };
+  }
+  if (settings.provider === 'lmstudio') {
+    return {
+      provider: 'lmstudio',
+      model: settings.lmModel || 'local-model',
+      baseUrl: settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions'
+    };
+  }
+  return {
+    provider: settings.provider || 'groq',
+    model: settings.groqModel || settings.model || 'openai/gpt-oss-120b',
+    apiKey: settings.apiKey || ''
+  };
+}
+
 function updateEngineBadge() {
   const dot = $('engineDot');
   const txt = $('engineStatusText');
@@ -111,10 +145,19 @@ function updateEngineBadge() {
     txt.textContent = 'Offline Demo';
   } else if (settings.provider === 'lmstudio') {
     dot.classList.add('ok');
-    txt.textContent = `LM Studio: ${settings.model || 'local-model'}`;
+    txt.textContent = `LM: ${settings.lmModel || 'local'}`;
+  } else if (settings.provider === 'abacus') {
+    if (settings.abacusApiKey || hasEnvAbacusKey) {
+      dot.classList.add('ok');
+      const shortName = (settings.abacusModel || 'zai-org/GLM-5.3').split('/').pop();
+      txt.textContent = `ABACUS: ${shortName}`;
+    } else {
+      dot.classList.add('warn');
+      txt.textContent = 'Abacus (Add Key)';
+    }
   } else if (settings.apiKey || hasEnvGroqKey) {
     dot.classList.add('ok');
-    const shortName = (settings.model || 'openai/gpt-oss-120b').split('/').pop();
+    const shortName = (settings.groqModel || settings.model || 'openai/gpt-oss-120b').split('/').pop();
     txt.textContent = `GROQ: ${shortName}`;
   } else {
     dot.classList.add('warn');
@@ -122,7 +165,37 @@ function updateEngineBadge() {
   }
 }
 
-function renderAll() {
+function scheduleAutosave() {
+  if (!hasCloudSaves || !appUnlocked || !state?.protagonist) return;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(async () => {
+    try {
+      const saveId = state.saveId || `autosave_${(state.scenarioId || 'story').replace(/[^a-z0-9_-]/gi, '_')}`;
+      state.saveId = saveId;
+      const res = await apiFetch('/api/saves', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: saveId,
+          name: `[Auto] ${state.title}`,
+          state
+        })
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.save) {
+          cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== data.save.id)];
+        }
+        lastAutosaveLabel = 'Autosaved';
+        $('storyMetaLine').textContent = `${state.title} · Turn ${state.turn} · ${lastAutosaveLabel}`;
+      }
+    } catch {
+      // silent background autosave retry next turn
+    }
+  }, 600);
+}
+
+function renderAll(triggerAutosave = true) {
   renderLeftPanel();
   renderFeed();
   renderChoices();
@@ -130,12 +203,14 @@ function renderAll() {
   renderPresetsModal();
   updateEngineBadge();
   saveStoryState(state);
+  if (triggerAutosave) scheduleAutosave();
 }
 
 function renderLeftPanel() {
   const pro = state.protagonist;
   const sc = state.scene;
-  $('storyMetaLine').textContent = `${state.title} · ${state.vibe} · Turn ${state.turn}`;
+  const autoTag = lastAutosaveLabel ? ` · ${lastAutosaveLabel}` : '';
+  $('storyMetaLine').textContent = `${state.title} · Turn ${state.turn}${autoTag}`;
   $('proNameHeader').textContent = pro.name;
   $('proAgeTag').textContent = `Age ${pro.age}`;
   $('proLookText').textContent = pro.look;
@@ -365,6 +440,7 @@ async function attachImageToMessage(msgId, promptText) {
     target.imageLoading = false;
     renderFeed();
     saveStoryState(state);
+    scheduleAutosave();
     showToast('Image added to chat');
   } catch (err) {
     target.imageLoading = false;
@@ -465,12 +541,7 @@ async function submitPlayerTurn(rawInput) {
           gameState: state,
           history,
           lengthMode: settings.lengthMode || 'standard',
-          llm: {
-            provider: settings.provider,
-            model: settings.model,
-            apiKey: settings.apiKey,
-            baseUrl: settings.baseUrl
-          }
+          llm: getActiveLlmConfig()
         })
       });
 
@@ -540,12 +611,7 @@ async function runBrainstorm() {
           characterName,
           characterLook,
           traits,
-          llm: {
-            provider: settings.provider,
-            model: settings.model,
-            apiKey: settings.apiKey,
-            baseUrl: settings.baseUrl
-          }
+          llm: getActiveLlmConfig()
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -636,12 +702,7 @@ async function launchCustomWorldFromPrompt(promptText, extra = {}) {
           characterName: extra.characterName || '',
           characterLook: extra.characterLook || '',
           characterTraits: extra.traits || '',
-          llm: {
-            provider: settings.provider,
-            model: settings.model,
-            apiKey: settings.apiKey,
-            baseUrl: settings.baseUrl
-          }
+          llm: getActiveLlmConfig()
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -683,11 +744,13 @@ function closeModal(id) {
 }
 
 function syncSettingsModal() {
-  $('providerSelect').value = settings.provider || 'groq';
-  $('groqModelSelect').value = settings.model || 'openai/gpt-oss-120b';
+  $('providerSelect').value = settings.provider || 'abacus';
+  $('abacusModelSelect').value = settings.abacusModel || 'zai-org/GLM-5.3';
+  $('abacusApiKeyInput').value = settings.abacusApiKey || '';
+  $('groqModelSelect').value = settings.groqModel || 'openai/gpt-oss-120b';
   $('groqApiKeyInput').value = settings.apiKey || '';
   $('lmUrlInput').value = settings.baseUrl || 'http://127.0.0.1:1234/v1/chat/completions';
-  $('lmModelInput').value = settings.model || 'local-model';
+  $('lmModelInput').value = settings.lmModel || 'local-model';
   $('githubGistTokenInput').value = settings.githubToken || '';
   const isLocalhost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   $('copyPhoneLinkBtn').classList.toggle('hidden', !(isLocalhost && (hasEnvGroqKey || settings.apiKey)));
@@ -696,6 +759,7 @@ function syncSettingsModal() {
 
 function toggleProviderFields() {
   const p = $('providerSelect').value;
+  $('abacusFields').classList.toggle('hidden', p !== 'abacus');
   $('groqFields').classList.toggle('hidden', p !== 'groq');
   $('lmstudioFields').classList.toggle('hidden', p !== 'lmstudio');
 }
@@ -1113,6 +1177,7 @@ function bindEvents() {
   $('savePromptBtn').addEventListener('click', () => {
     state.masterPrompt = $('masterPromptBox').value;
     saveStoryState(state);
+    scheduleAutosave();
     showToast('Updated story prompt rules');
   });
 
@@ -1156,35 +1221,99 @@ function bindEvents() {
     }
   });
 
-  $('unlockPasscodeBtn').addEventListener('click', async () => {
-    settings.passcode = $('passcodeInput').value.trim();
-    saveSettings();
-    const ok = await initHealth();
-    if (!ok) {
-      showToast('Wrong access code');
-    } else {
-      closeModal('passcodeModal');
-      showToast('Unlocked!');
-    }
+function renderNumpadDots() {
+  const dots = document.querySelectorAll('#pinDots span');
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle('filled', idx < numpadCode.length);
+  });
+}
+
+async function submitNumpadUnlock() {
+  if (!numpadCode.length) return;
+  $('lockErrorText').textContent = '';
+  settings.passcode = numpadCode;
+  saveSettings();
+  const ok = await initHealth();
+  if (!ok) {
+    numpadCode = '';
+    renderNumpadDots();
+    $('lockErrorText').textContent = 'Wrong access code';
+  }
+}
+
+function revealUnlockedApp() {
+  appUnlocked = true;
+  $('bootScreen').classList.add('hidden');
+  $('passcodeModal').classList.add('hidden');
+  $('appShell').classList.remove('hidden');
+}
+
+function lockAppScreen() {
+  appUnlocked = false;
+  $('appShell').classList.add('hidden');
+  $('bootScreen').classList.remove('hidden');
+  $('passcodeModal').classList.remove('hidden');
+}
+
+  document.querySelectorAll('#numpadGrid [data-digit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (numpadCode.length >= 8) return;
+      numpadCode += btn.dataset.digit;
+      $('lockErrorText').textContent = '';
+      renderNumpadDots();
+      if (numpadCode.length === 8) {
+        submitNumpadUnlock();
+      }
+    });
   });
 
-  $('passcodeInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+  $('numpadClearBtn').addEventListener('click', () => {
+    numpadCode = '';
+    $('lockErrorText').textContent = '';
+    renderNumpadDots();
+  });
+
+  $('numpadBackBtn').addEventListener('click', () => {
+    numpadCode = numpadCode.slice(0, -1);
+    $('lockErrorText').textContent = '';
+    renderNumpadDots();
+  });
+
+  $('unlockPasscodeBtn').addEventListener('click', submitNumpadUnlock);
+
+  document.addEventListener('keydown', (e) => {
+    if ($('passcodeModal').classList.contains('hidden')) return;
+    if (/^[0-9]$/.test(e.key)) {
+      if (numpadCode.length < 8) {
+        numpadCode += e.key;
+        $('lockErrorText').textContent = '';
+        renderNumpadDots();
+        if (numpadCode.length === 8) submitNumpadUnlock();
+      }
+    } else if (e.key === 'Backspace') {
+      numpadCode = numpadCode.slice(0, -1);
+      renderNumpadDots();
+    } else if (e.key === 'Enter') {
       e.preventDefault();
-      $('unlockPasscodeBtn').click();
+      submitNumpadUnlock();
     }
   });
 
   $('saveSettingsBtn').addEventListener('click', () => {
     const provider = $('providerSelect').value;
     settings.provider = provider;
+    settings.manualProvider = true;
     settings.githubToken = $('githubGistTokenInput').value.trim();
-    if (provider === 'groq') {
-      settings.model = $('groqModelSelect').value;
+    if (provider === 'abacus') {
+      settings.abacusModel = $('abacusModelSelect').value;
+      settings.abacusApiKey = $('abacusApiKeyInput').value.trim();
+    } else if (provider === 'groq') {
+      settings.groqModel = $('groqModelSelect').value;
+      settings.model = settings.groqModel;
       settings.apiKey = $('groqApiKeyInput').value.trim();
     } else if (provider === 'lmstudio') {
       settings.baseUrl = $('lmUrlInput').value.trim();
-      settings.model = $('lmModelInput').value.trim() || 'local-model';
+      settings.lmModel = $('lmModelInput').value.trim() || 'local-model';
     }
     saveSettings();
     updateEngineBadge();
@@ -1205,23 +1334,40 @@ async function initHealth() {
       const data = await res.json();
       hasBackend = Boolean(data.ok);
       hasEnvGroqKey = Boolean(data.hasEnvGroqKey);
+      hasEnvAbacusKey = Boolean(data.hasEnvAbacusKey);
       hasCloudSaves = data.runtime === 'cloudflare' ? Boolean(data.hasCloudSaves) : true;
       if (data.requiresPasscode && !data.passcodeValid) {
         unlocked = false;
-        openModal('passcodeModal');
       }
-      if (hasEnvGroqKey && settings.provider === 'offline') {
-        settings.provider = 'groq';
-        settings.model = settings.model || 'openai/gpt-oss-120b';
+      if (!settings.manualProvider) {
+        if (hasEnvAbacusKey) {
+          settings.provider = 'abacus';
+          settings.abacusModel = settings.abacusModel || 'zai-org/GLM-5.3';
+          saveSettings();
+        } else if (hasEnvGroqKey) {
+          settings.provider = 'groq';
+          settings.groqModel = settings.groqModel || 'openai/gpt-oss-120b';
+          saveSettings();
+        }
+      } else if (settings.provider === 'offline' && (hasEnvAbacusKey || hasEnvGroqKey)) {
+        settings.provider = hasEnvAbacusKey ? 'abacus' : 'groq';
         saveSettings();
       }
     }
   } catch {
     hasBackend = false;
     hasEnvGroqKey = false;
+    hasEnvAbacusKey = false;
   }
 
-  if (hasBackend && unlocked) {
+  if (!unlocked) {
+    lockAppScreen();
+    return false;
+  }
+
+  revealUnlockedApp();
+
+  if (hasBackend) {
     try {
       const mRes = await apiFetch('/api/models');
       const mData = await mRes.json();
@@ -1234,21 +1380,56 @@ async function initHealth() {
           opt.textContent = m === 'openai/gpt-oss-120b' ? `${m} (Recommended)` : m;
           sel.appendChild(opt);
         }
-        if (!mData.models.includes(settings.model)) {
-          settings.model = mData.models.includes('openai/gpt-oss-120b') ? 'openai/gpt-oss-120b' : mData.models[0];
+        if (!mData.models.includes(settings.groqModel)) {
+          settings.groqModel = mData.models.includes('openai/gpt-oss-120b') ? 'openai/gpt-oss-120b' : mData.models[0];
+          saveSettings();
+        }
+      }
+      if (Array.isArray(mData.abacusModels) && mData.abacusModels.length > 0) {
+        const abSel = $('abacusModelSelect');
+        abSel.innerHTML = '';
+        for (const m of mData.abacusModels) {
+          const opt = document.createElement('option');
+          opt.value = m;
+          opt.textContent = m === 'zai-org/GLM-5.3' ? `${m} (Recommended)` : m;
+          abSel.appendChild(opt);
+        }
+        if (!mData.abacusModels.includes(settings.abacusModel)) {
+          settings.abacusModel = mData.abacusModels.includes('zai-org/GLM-5.3') ? 'zai-org/GLM-5.3' : mData.abacusModels[0];
           saveSettings();
         }
       }
     } catch {
       // ignore model list errors
     }
+
+    // On a fresh device with no local draft yet, automatically restore newest cloud autosave if available
+    if (hasCloudSaves && !hadLocalDraftOnBoot) {
+      try {
+        const sRes = await apiFetch('/api/saves');
+        const sData = await sRes.json();
+        const latest = (sData.saves || [])[0];
+        if (latest?.id) {
+          const docRes = await apiFetch(`/api/saves/${encodeURIComponent(latest.id)}`);
+          const doc = await docRes.json();
+          if (doc?.state?.protagonist) {
+            state = doc.state;
+            state.saveId = doc.id;
+            lastAutosaveLabel = 'Synced';
+            renderAll(false);
+          }
+        }
+      } catch {
+        // ignore cloud restore error
+      }
+    }
   }
 
   updateEngineBadge();
-  return unlocked;
+  return true;
 }
 
 importHashCredentials();
 bindEvents();
-renderAll();
+renderAll(false);
 initHealth();

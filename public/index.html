@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="lock-backdrop" id="bootScreen"></div>
+  <div class="app-shell hidden" id="appShell">
     <header class="topbar">
       <div class="brand-wrap">
         <div class="brand-mark">SR</div>
@@ -278,12 +279,29 @@
 
       <label class="field-label" for="providerSelect">Provider</label>
       <select id="providerSelect">
+        <option value="abacus">Abacus AI (RouteLLM)</option>
         <option value="groq">Groq Cloud (Fast API)</option>
         <option value="lmstudio">LM Studio (Local 127.0.0.1:1234)</option>
         <option value="offline">Offline Demo Mode (No AI)</option>
       </select>
 
-      <div id="groqFields">
+      <div id="abacusFields">
+        <label class="field-label" for="abacusModelSelect">Abacus AI Model</label>
+        <select id="abacusModelSelect">
+          <option value="zai-org/GLM-5.3">zai-org/GLM-5.3 (Recommended)</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
+          <option value="moonshotai/Kimi-K3.1-Pro">moonshotai/Kimi-K3.1-Pro</option>
+          <option value="deepseek-ai/DeepSeek-V4.1-Flash-1017">deepseek-ai/DeepSeek-V4.1-Flash-1017</option>
+          <option value="zai-org/GLM-5.3-Flash">zai-org/GLM-5.3-Flash</option>
+          <option value="route-llm">route-llm</option>
+        </select>
+
+        <label class="field-label" for="abacusApiKeyInput">Custom Abacus AI Key (optional — server secret already active)</label>
+        <input type="password" id="abacusApiKeyInput" placeholder="Leave blank to use connected server key" />
+      </div>
+
+      <div id="groqFields" class="hidden">
         <label class="field-label" for="groqModelSelect">Groq Model</label>
         <select id="groqModelSelect">
           <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (Recommended)</option>
@@ -313,17 +331,33 @@
     </div>
   </div>
 
-  <!-- PASSCODE UNLOCK MODAL -->
-  <div class="modal-backdrop hidden" id="passcodeModal">
-    <div class="modal-card" style="max-width:360px;">
-      <div class="modal-head">
-        <h2>Enter Access Code</h2>
+  <!-- OPAQUE FULL-SCREEN NUMBER PAD LOCK SCREEN -->
+  <div class="lock-backdrop hidden" id="passcodeModal">
+    <div class="lock-card">
+      <div class="lock-mark">SR</div>
+      <h2 class="lock-title">Enter Access Code</h2>
+      <div class="pin-dots" id="pinDots" aria-label="Access code digits">
+        <span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span>
       </div>
-      <p class="muted-small">Enter the server access code to unlock STORYROOM.</p>
-      <input type="password" id="passcodeInput" placeholder="Enter access code" autocomplete="current-password" />
-      <div class="modal-actions">
-        <button class="btn primary" id="unlockPasscodeBtn" type="button">Unlock</button>
+      <div class="lock-error" id="lockErrorText"></div>
+
+      <div class="numpad-grid" id="numpadGrid">
+        <button type="button" class="numpad-btn" data-digit="1">1</button>
+        <button type="button" class="numpad-btn" data-digit="2">2</button>
+        <button type="button" class="numpad-btn" data-digit="3">3</button>
+        <button type="button" class="numpad-btn" data-digit="4">4</button>
+        <button type="button" class="numpad-btn" data-digit="5">5</button>
+        <button type="button" class="numpad-btn" data-digit="6">6</button>
+        <button type="button" class="numpad-btn" data-digit="7">7</button>
+        <button type="button" class="numpad-btn" data-digit="8">8</button>
+        <button type="button" class="numpad-btn" data-digit="9">9</button>
+        <button type="button" class="numpad-btn numpad-fn" id="numpadClearBtn">Clear</button>
+        <button type="button" class="numpad-btn" data-digit="0">0</button>
+        <button type="button" class="numpad-btn numpad-fn" id="numpadBackBtn">&#9003;</button>
       </div>
+
+      <button class="btn primary lock-unlock-btn" id="unlockPasscodeBtn" type="button">Unlock</button>
     </div>
   </div>
 

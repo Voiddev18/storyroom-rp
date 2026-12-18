@@ -1,3 +1,28 @@
+export const CURATED_ABACUS_MODELS = [
+  'zai-org/GLM-5.3',
+  'gemini-4-hydrogen',
+  'claude-sonnet-5-5',
+  'moonshotai/Kimi-K3.1-Pro',
+  'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+  'zai-org/GLM-5.3-Flash',
+  'claude-opus-5-5',
+  'grok-4.7',
+  'route-llm'
+];
+
+export function filterGroqModels(rawIds) {
+  const skip = /whisper|guard|orpheus/i;
+  return (rawIds || []).filter((id) => !skip.test(id)).sort();
+}
+
+export function filterAbacusModels(rawIds) {
+  const skip = /image|banana|flux|midjourney|seedream|ideogram|recraft|wan|whisper|transcribe|tts|audio|remove_background|magnific|route-llm-code/i;
+  const clean = (rawIds || []).filter((id) => !skip.test(id));
+  const curated = CURATED_ABACUS_MODELS.filter((id) => clean.includes(id));
+  const rest = clean.filter((id) => !curated.includes(id)).sort();
+  return [...curated, ...rest];
+}
+
 export function extractJsonObject(text) {
   const trimmed = (text || '').trim();
   try {

@@ -7,7 +7,9 @@ import {
   buildBrainstormPrompt,
   buildTurnSystemPrompt,
   buildWorldGenPrompt,
-  extractJsonObject
+  extractJsonObject,
+  filterAbacusModels,
+  filterGroqModels
 } from './public/js/prompts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -63,16 +65,19 @@ async function readJsonBody(req, maxBytes = 512_000) {
 }
 
 async function callLlmProvider({ provider, apiKey, baseUrl, model, temperature, maxTokens = 2000, messages }) {
-  const resolvedUrl =
-    provider === 'lmstudio'
-      ? (baseUrl || 'http://127.0.0.1:1234/v1/chat/completions')
+  const isLm = provider === 'lmstudio';
+  const isAbacus = provider === 'abacus';
+  const resolvedUrl = isLm
+    ? (baseUrl || 'http://127.0.0.1:1234/v1/chat/completions')
+    : isAbacus
+      ? 'https://routellm.abacus.ai/v1/chat/completions'
       : 'https://api.groq.com/openai/v1/chat/completions';
 
   const headers = { 'Content-Type': 'application/json' };
-  if (provider !== 'lmstudio') {
-    const key = apiKey || process.env.GROQ_API_KEY;
+  if (!isLm) {
+    const key = apiKey || (isAbacus ? process.env.ABACUS_API_KEY : process.env.GROQ_API_KEY);
     if (!key) {
-      const err = new Error('Missing Groq API key');
+      const err = new Error(isAbacus ? 'Missing Abacus AI API key' : 'Missing Groq API key');
       err.statusCode = 400;
       throw err;
     }
@@ -80,13 +85,13 @@ async function callLlmProvider({ provider, apiKey, baseUrl, model, temperature, 
   }
 
   const body = {
-    model: model || (provider === 'lmstudio' ? 'local-model' : 'openai/gpt-oss-120b'),
+    model: model || (isLm ? 'local-model' : isAbacus ? 'zai-org/GLM-5.3' : 'openai/gpt-oss-120b'),
     temperature: typeof temperature === 'number' ? temperature : 0.85,
     max_tokens: maxTokens,
     messages
   };
 
-  if (provider !== 'lmstudio') {
+  if (!isLm) {
     body.response_format = { type: 'json_object' };
   }
 
@@ -195,6 +200,7 @@ async function handleApi(req, res, requestUrl) {
     return sendJson(res, 200, {
       ok: true,
       hasEnvGroqKey: Boolean(process.env.GROQ_API_KEY),
+      hasEnvAbacusKey: Boolean(process.env.ABACUS_API_KEY),
       requiresPasscode,
       passcodeValid,
       node: process.version
@@ -216,22 +222,21 @@ async function handleApi(req, res, requestUrl) {
   }
 
   if (req.method === 'GET' && pathname === '/api/models') {
-    try {
-      const key = process.env.GROQ_API_KEY;
-      if (!key) return sendJson(res, 200, { models: [] });
-      const response = await fetch('https://api.groq.com/openai/v1/models', {
-        headers: { Authorization: `Bearer ${key}` }
-      });
-      const data = await response.json().catch(() => ({}));
-      const skip = /whisper|guard|orpheus/i;
-      const models = (data.data || [])
-        .map((m) => m.id)
-        .filter((id) => !skip.test(id))
-        .sort();
-      return sendJson(res, 200, { models });
-    } catch {
-      return sendJson(res, 200, { models: [] });
-    }
+    const [models, abacusModels] = await Promise.all([
+      process.env.GROQ_API_KEY
+        ? fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` } })
+            .then((r) => r.json())
+            .then((d) => filterGroqModels((d.data || []).map((m) => m.id)))
+            .catch(() => [])
+        : [],
+      process.env.ABACUS_API_KEY
+        ? fetch('https://routellm.abacus.ai/v1/models', { headers: { Authorization: `Bearer ${process.env.ABACUS_API_KEY}` } })
+            .then((r) => r.json())
+            .then((d) => filterAbacusModels((d.data || []).map((m) => m.id)))
+            .catch(() => [])
+        : []
+    ]);
+    return sendJson(res, 200, { models, abacusModels });
   }
 
   if (req.method === 'GET' && pathname === '/api/image') {
@@ -257,9 +262,9 @@ async function handleApi(req, res, requestUrl) {
         provider: llm.provider || 'groq',
         apiKey: llm.apiKey || '',
         baseUrl: llm.baseUrl || '',
-        model: llm.model || 'openai/gpt-oss-120b',
+        model: llm.model || '',
         temperature: llm.temperature,
-        maxTokens: lengthMode === 'cinematic' ? 2200 : 1700,
+        maxTokens: lengthMode === 'cinematic' ? 2400 : 1900,
         messages
       });
 
@@ -278,7 +283,7 @@ async function handleApi(req, res, requestUrl) {
         provider: llm.provider || 'groq',
         apiKey: llm.apiKey || '',
         baseUrl: llm.baseUrl || '',
-        model: llm.model || 'openai/gpt-oss-120b',
+        model: llm.model || '',
         temperature: 0.92,
         maxTokens: 3200,
         messages: [
@@ -312,9 +317,9 @@ async function handleApi(req, res, requestUrl) {
         provider: llm.provider || 'groq',
         apiKey: llm.apiKey || '',
         baseUrl: llm.baseUrl || '',
-        model: llm.model || 'openai/gpt-oss-120b',
+        model: llm.model || '',
         temperature: 0.88,
-        maxTokens: 2200,
+        maxTokens: 2400,
         messages: [
           {
             role: 'system',
