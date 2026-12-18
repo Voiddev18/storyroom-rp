@@ -22,7 +22,8 @@ import {
   normalizeTurnBlocks,
   runOfflineRpTurn,
   saveStoryState,
-  snapshotForUndo
+  snapshotForUndo,
+  stripErrorMessages
 } from './state.js';
 
 const SETTINGS_KEY = 'storyroom_llm_settings_v2';
@@ -323,6 +324,7 @@ async function syncFromCloudLive(showNotify = false) {
       await createBackupSnapshot(state, `[Auto-Backup] ${state.title} (Turn ${state.turn})`).catch(() => {});
     }
 
+    cloudState.messages = stripErrorMessages(cloudState.messages);
     state = cloudState;
     lastAutosaveLabel = 'Synced';
     lastCloudSyncAt = Date.now();
@@ -632,7 +634,8 @@ function renderFeed() {
 
   state.messages.forEach((msg, index) => {
     const box = document.createElement('article');
-    box.className = `msg ${msg.role}`;
+    const isErrMsg = Boolean(msg.isError || String(msg.id || '').startsWith('err_'));
+    box.className = `msg ${msg.role}${isErrMsg ? ' is-error' : ''}`;
 
     const head = document.createElement('div');
     head.className = 'msg-header';
@@ -734,6 +737,32 @@ function renderFeed() {
       bar.append(cap, rerollBtn);
       wrap.appendChild(bar);
       box.appendChild(wrap);
+    } else if (isErrMsg) {
+      const actions = document.createElement('div');
+      actions.className = 'msg-footer-actions';
+      if (msg.failedInput) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'mini-btn';
+        retryBtn.textContent = 'Retry';
+        retryBtn.addEventListener('click', () => {
+          const retryText = msg.failedInput;
+          state.messages = stripErrorMessages(state.messages);
+          renderAll(false);
+          submitPlayerTurn(retryText);
+        });
+        actions.appendChild(retryBtn);
+      }
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'mini-btn';
+      dismissBtn.textContent = 'Dismiss';
+      dismissBtn.addEventListener('click', () => {
+        state.messages = stripErrorMessages(state.messages);
+        renderAll(false);
+      });
+      actions.appendChild(dismissBtn);
+      box.appendChild(actions);
     } else if (msg.role === 'gm') {
       const actions = document.createElement('div');
       actions.className = 'msg-footer-actions';
@@ -949,17 +978,19 @@ async function submitPlayerTurn(rawInput) {
     resolvedInput = `[Option B] ${state.options.B}`;
   }
 
+  const userMsgId = `u_${Date.now().toString(36)}`;
   state.undoSnapshot = snapshotForUndo(state);
   state.messages.push({
-    id: `u_${Date.now().toString(36)}`,
+    id: userMsgId,
     role: 'user',
     text: resolvedInput,
     timestamp: Date.now()
   });
   $('playerInput').value = '';
   busy = true;
-  renderAll();
+  renderAll(false);
 
+  let turnSucceeded = false;
   try {
     const history = buildSerializedHistory(state.messages.slice(0, -1), 6);
 
@@ -1003,6 +1034,7 @@ async function submitPlayerTurn(rawInput) {
     }
 
     state.turn += 1;
+    state.messages = stripErrorMessages(state.messages);
     const { deltaEvents } = applyStateChanges(state, payload.stateChanges || {}, payload);
     const normalized = normalizeTurnBlocks(payload);
 
@@ -1020,17 +1052,21 @@ async function submitPlayerTurn(rawInput) {
       modelUsed,
       timestamp: Date.now()
     });
+    turnSucceeded = true;
   } catch (err) {
     state.messages.push({
       id: `err_${Date.now().toString(36)}`,
       role: 'gm',
-      text: `Could not reach AI engine (${err.message}). Check Model Settings or switch to Offline Demo Mode.`,
+      isError: true,
+      failedUserMsgId: userMsgId,
+      failedInput: resolvedInput,
+      text: `Could not reach AI engine (${err.message}). Check Model Settings or tap Retry.`,
       dialogue: [],
       timestamp: Date.now()
     });
   } finally {
     busy = false;
-    renderAll();
+    renderAll(turnSucceeded);
   }
 }
 

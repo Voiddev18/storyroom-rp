@@ -26,14 +26,26 @@ export function filterAbacusModels(rawIds) {
 }
 
 export function extractJsonObject(text) {
-  const trimmed = (text || '').trim();
+  let trimmed = String(text || '').trim();
+  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenceMatch) trimmed = fenceMatch[1].trim();
+
+  const tryParse = (str) => {
+    try {
+      return JSON.parse(str);
+    } catch {
+      const repaired = str.replace(/,\s*([}\]])/g, '$1');
+      return JSON.parse(repaired);
+    }
+  };
+
   try {
-    return JSON.parse(trimmed);
+    return tryParse(trimmed);
   } catch {
     const start = trimmed.indexOf('{');
     const end = trimmed.lastIndexOf('}');
     if (start !== -1 && end > start) {
-      return JSON.parse(trimmed.slice(start, end + 1));
+      return tryParse(trimmed.slice(start, end + 1));
     }
     throw new Error('Model response was not valid JSON');
   }
@@ -129,7 +141,7 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    "castUpdates": [{ "id": "id or new_slug", "name": "if new", "role": "if new", "status": "if new/changed", "present": true, "warmthDelta": 0, "tensionDelta": 0, "impression": "3-6 words or null", "memory": "1 short memory or null" }]',
     '  }',
     '}',
-    'SCORING RULES (CRITICAL): w=Warmth TOWARD YOU (0-100): MUST go NEGATIVE (-2..-12) if an NPC is annoyed, embarrassed, resentful, guarded, or challenged—even if they concede a point; go POSITIVE only on genuine liking/trust/respect. t=Tension BETWEEN you & NPC (0-100): UP (+) when friction/embarrassment/hostility rises, DOWN (-) only when air genuinely relaxes. Only include changed fields inside stateChanges.player to save tokens.'
+    'SCORING RULES (CRITICAL): w=Warmth TOWARD YOU (0-100): MUST go NEGATIVE (-2..-12) if an NPC is annoyed, embarrassed, resentful, guarded, or challenged—even if they concede a point; go POSITIVE only on genuine liking/trust/respect. t=Tension BETWEEN you & NPC (0-100): UP (+) when friction/embarrassment/hostility rises, DOWN (-) only when air genuinely relaxes. Only include changed fields inside stateChanges.player to save tokens. Escape internal quotes in JSON strings.'
   ].filter(Boolean).join('\n');
 }
 

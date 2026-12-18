@@ -271,12 +271,24 @@ START: ${name} steps in out of the evening air as the scene begins.`,
   };
 }
 
+export function stripErrorMessages(messages = []) {
+  const removeIds = new Set();
+  for (const m of messages) {
+    if (m && (m.isError || String(m.id || '').startsWith('err_'))) {
+      removeIds.add(m.id);
+      if (m.failedUserMsgId) removeIds.add(m.failedUserMsgId);
+    }
+  }
+  return (messages || []).filter((m) => m && !removeIds.has(m.id));
+}
+
 export function loadSavedState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.protagonist || !Array.isArray(parsed.messages)) return null;
+    parsed.messages = stripErrorMessages(parsed.messages);
     return parsed;
   } catch {
     return null;
@@ -287,13 +299,14 @@ export function saveStoryState(state) {
   try {
     const copy = structuredClone(state);
     copy.undoSnapshot = null;
+    copy.messages = stripErrorMessages(copy.messages);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
   } catch {
     try {
       // Fallback if inline base64 images exceed localStorage ~5MB quota
       const slim = structuredClone(state);
       slim.undoSnapshot = null;
-      slim.messages = (slim.messages || []).map((m) => ({
+      slim.messages = stripErrorMessages(slim.messages).map((m) => ({
         ...m,
         imageUrl: m.imageUrl && String(m.imageUrl).length > 4000 ? '' : m.imageUrl
       }));

@@ -191,8 +191,10 @@ html, body {
   align-items: center;
   gap: 7px;
   border-radius: 999px;
-  padding: 6px 12px;
+  padding: 0 12px;
+  height: 34px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .dot {
@@ -224,10 +226,14 @@ html, body {
 /* HAMBURGER DROPDOWN MENU */
 .menu-wrap {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  flex-shrink: 0;
 }
 
 .hamburger-btn {
-  padding: 8px 11px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -865,6 +871,11 @@ html, body {
   background: #1c2432;
   border-color: #2f3b52;
   align-self: flex-end;
+}
+
+.msg.is-error {
+  background: rgba(247, 118, 142, 0.08);
+  border-color: rgba(247, 118, 142, 0.45);
 }
 
 .msg-header {
