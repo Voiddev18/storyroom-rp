@@ -64,7 +64,7 @@ async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperat
 
   const runFetch = async (useJsonFormat) => {
     const body = {
-      model: model || (isAbacus ? 'zai-org/GLM-5.3' : 'openai/gpt-oss-120b'),
+      model: model || (isAbacus ? 'claude-sonnet-5-5' : 'openai/gpt-oss-120b'),
       temperature: typeof temperature === 'number' ? temperature : 0.85,
       max_tokens: maxTokens,
       messages

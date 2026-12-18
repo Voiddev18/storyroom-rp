@@ -34,15 +34,23 @@ const SETTINGS_KEY = 'storyroom_llm_settings_v2';
 function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (!parsed.manualAbacusModel) {
+        parsed.abacusModel = 'claude-sonnet-5-5';
+        if (parsed.provider === 'abacus') parsed.model = 'claude-sonnet-5-5';
+      }
+      return parsed;
+    }
   } catch {
     // ignore
   }
   return {
     provider: 'abacus',
     manualProvider: false,
-    model: 'zai-org/GLM-5.3',
-    abacusModel: 'zai-org/GLM-5.3',
+    manualAbacusModel: false,
+    model: 'claude-sonnet-5-5',
+    abacusModel: 'claude-sonnet-5-5',
     groqModel: 'openai/gpt-oss-120b',
     apiKey: '',
     abacusApiKey: '',
@@ -181,7 +189,7 @@ function getActiveLlmConfig() {
   if (settings.provider === 'abacus') {
     return {
       provider: 'abacus',
-      model: settings.abacusModel || 'zai-org/GLM-5.3',
+      model: settings.abacusModel || 'claude-sonnet-5-5',
       apiKey: settings.abacusApiKey || ''
     };
   }
@@ -240,7 +248,7 @@ function updateEngineBadge() {
   } else if (settings.provider === 'abacus') {
     if (settings.abacusApiKey || hasEnvAbacusKey) {
       dot.classList.add('ok');
-      const fullModel = settings.abacusModel || 'zai-org/GLM-5.3';
+      const fullModel = settings.abacusModel || 'claude-sonnet-5-5';
       const shortName = fullModel.split('/').pop();
       txt.textContent = `A · ${shortName}`;
       if (settingsBtn) settingsBtn.title = `Abacus AI: ${fullModel}`;
@@ -1398,7 +1406,7 @@ function closeModal(id) {
 
 function syncSettingsModal() {
   $('providerSelect').value = settings.provider || 'abacus';
-  $('abacusModelSelect').value = settings.abacusModel || 'zai-org/GLM-5.3';
+  $('abacusModelSelect').value = settings.abacusModel || 'claude-sonnet-5-5';
   $('abacusApiKeyInput').value = settings.abacusApiKey || '';
   $('groqModelSelect').value = settings.groqModel || 'openai/gpt-oss-120b';
   $('groqApiKeyInput').value = settings.apiKey || '';
@@ -2213,6 +2221,7 @@ function bindEvents() {
     settings.imageQuality = $('imageQualitySelect').value || 'hd';
     if (provider === 'abacus') {
       settings.abacusModel = $('abacusModelSelect').value;
+      settings.manualAbacusModel = true;
       settings.abacusApiKey = $('abacusApiKeyInput').value.trim();
     } else if (provider === 'groq') {
       settings.groqModel = $('groqModelSelect').value;
@@ -2250,7 +2259,7 @@ async function initHealth() {
       if (!settings.manualProvider) {
         if (hasEnvAbacusKey) {
           settings.provider = 'abacus';
-          settings.abacusModel = settings.abacusModel || 'zai-org/GLM-5.3';
+          settings.abacusModel = settings.abacusModel || 'claude-sonnet-5-5';
           saveSettings();
         } else if (hasEnvGroqKey) {
           settings.provider = 'groq';
@@ -2299,11 +2308,11 @@ async function initHealth() {
         for (const m of mData.abacusModels) {
           const opt = document.createElement('option');
           opt.value = m;
-          opt.textContent = m === 'zai-org/GLM-5.3' ? `${m} (Recommended)` : m;
+          opt.textContent = m === 'claude-sonnet-5-5' ? `${m} (Default)` : m;
           abSel.appendChild(opt);
         }
         if (!mData.abacusModels.includes(settings.abacusModel)) {
-          settings.abacusModel = mData.abacusModels.includes('zai-org/GLM-5.3') ? 'zai-org/GLM-5.3' : mData.abacusModels[0];
+          settings.abacusModel = mData.abacusModels.includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : mData.abacusModels[0];
           saveSettings();
         }
       }

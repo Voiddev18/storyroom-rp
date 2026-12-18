@@ -86,7 +86,7 @@ async function callLlmProvider({ provider, apiKey, baseUrl, model, temperature, 
   }
 
   const body = {
-    model: model || (isLm ? 'local-model' : isAbacus ? 'zai-org/GLM-5.3' : 'openai/gpt-oss-120b'),
+    model: model || (isLm ? 'local-model' : isAbacus ? 'claude-sonnet-5-5' : 'openai/gpt-oss-120b'),
     temperature: typeof temperature === 'number' ? temperature : 0.85,
     max_tokens: maxTokens,
     messages

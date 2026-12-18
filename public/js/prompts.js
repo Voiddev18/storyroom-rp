@@ -1,9 +1,9 @@
 import { RP_RULES_TEMPLATE } from './scenarios.js';
 
 export const CURATED_ABACUS_MODELS = [
+  'claude-sonnet-5-5',
   'zai-org/GLM-5.3',
   'gemini-4-hydrogen',
-  'claude-sonnet-5-5',
   'moonshotai/Kimi-K3.1-Pro',
   'deepseek-ai/DeepSeek-V4.1-Flash-1017',
   'zai-org/GLM-5.3-Flash',
@@ -34,7 +34,9 @@ export function extractJsonObject(text) {
     try {
       return JSON.parse(str);
     } catch {
-      const repaired = str.replace(/,\s*([}\]])/g, '$1');
+      const repaired = str
+        .replace(/,\s*([}\]])/g, '$1')
+        .replace(/"([^"\\]*(?:\\.[^"\\]*)*)"/g, (m) => m.replace(/\r?\n/g, '\\n').replace(/\t/g, '\\t'));
       return JSON.parse(repaired);
     }
   };
