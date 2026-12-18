@@ -1165,7 +1165,7 @@ async function initHealth() {
       const data = await res.json();
       hasBackend = Boolean(data.ok);
       hasEnvGroqKey = Boolean(data.hasEnvGroqKey);
-      hasCloudSaves = data.runtime === 'cloudflare-workers' ? Boolean(data.hasCloudSaves) : true;
+      hasCloudSaves = data.runtime === 'cloudflare' ? Boolean(data.hasCloudSaves) : true;
       if (data.requiresPasscode && !data.passcodeValid) {
         unlocked = false;
         openModal('passcodeModal');
