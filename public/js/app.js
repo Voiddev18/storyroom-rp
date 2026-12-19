@@ -262,7 +262,7 @@ async function apiFetch(url, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const shortPath = String(url || '').split('?')[0];
   try {
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetch(url, { cache: 'no-store', ...options, headers });
     pushDevLog({
       method,
       path: shortPath,
@@ -421,6 +421,7 @@ async function persistStorySlot(targetState, { isActive = false, status = 'activ
   const copy = structuredClone(targetState);
   copy.undoSnapshot = null;
   copy.messages = cleanMessagesForStorage(copy.messages);
+  copy.updatedAt = Date.now();
   const saveName = customName || copy.title || 'Story';
 
   if (hasCloudSaves) {
@@ -433,6 +434,9 @@ async function persistStorySlot(targetState, { isActive = false, status = 'activ
     const data = await res.json().catch(() => ({}));
     if (isActive) activeCloudStoryId = storyId;
     if (data?.save) {
+      if (typeof data.save.updatedAt === 'number') {
+        targetState.updatedAt = data.save.updatedAt;
+      }
       cachedSaves = [data.save, ...cachedSaves.filter((x) => x.id !== data.save.id)];
     }
     return data?.save || null;
@@ -468,6 +472,7 @@ async function flushAutosaveNow() {
   try {
     const saved = await persistStorySlot(state, { isActive: true, status: 'active' });
     if (saved) {
+      saveStoryState(state);
       lastAutosaveLabel = 'Synced';
       lastCloudSyncAt = Date.now();
       if ($('storyTitleLine')) $('storyTitleLine').textContent = state.title || 'Untitled Story';
@@ -488,7 +493,7 @@ function scheduleAutosave(immediate = false) {
   autosaveTimer = setTimeout(flushAutosaveNow, 250);
 }
 
-async function syncFromCloudLive(showNotify = false) {
+async function syncFromCloudLive(showNotify = false, forcePull = false) {
   if (!hasCloudSaves || !appUnlocked || busy) return false;
   try {
     let doc = null;
@@ -504,12 +509,23 @@ async function syncFromCloudLive(showNotify = false) {
     const cloudState = doc?.state;
     if (!cloudState?.protagonist) return false;
 
-    const cloudTs = Number(cloudState.updatedAt || doc.updatedAt || 0);
+    const cloudTs = Math.max(Number(cloudState.updatedAt || 0), Number(doc.updatedAt || 0));
     const localTs = Number(state?.updatedAt || 0);
+    const cloudTurn = Number(cloudState.turn || 1);
+    const localTurn = Number(state?.turn || 1);
+    const cloudMsgs = Array.isArray(cloudState.messages) ? cloudState.messages.length : 0;
+    const localMsgs = Array.isArray(state?.messages) ? state.messages.length : 0;
     const isDifferentStory = Boolean(cloudState.storyId && state?.storyId && cloudState.storyId !== state.storyId);
-    const shouldPull = !hadLocalDraftOnBoot && state.turn === 1 && state.messages.length <= 1
+    const cloudAhead =
+      cloudTurn > localTurn ||
+      (cloudTurn === localTurn && cloudMsgs > localMsgs) ||
+      cloudTs > localTs;
+
+    const shouldPull = forcePull
       ? true
-      : isDifferentStory || cloudTs > localTs;
+      : !hadLocalDraftOnBoot && localTurn === 1 && localMsgs <= 1
+        ? true
+        : isDifferentStory || cloudAhead;
 
     if (!shouldPull) {
       ensureStoryId(state);
@@ -518,6 +534,7 @@ async function syncFromCloudLive(showNotify = false) {
     }
 
     cloudState.messages = stripErrorMessages(cloudState.messages);
+    if (cloudTs > 0) cloudState.updatedAt = cloudTs;
     ensureStoryId(cloudState);
     if (doc.id && doc.id !== 'live_current') cloudState.storyId = doc.id;
     activeCloudStoryId = cloudState.storyId;
@@ -526,7 +543,7 @@ async function syncFromCloudLive(showNotify = false) {
     lastCloudSyncAt = Date.now();
     renderAll(false);
     scrollFeedToBottom();
-    if (showNotify) showToast(`Synced: ${state.title}`);
+    if (showNotify) showToast(`Synced: ${state.title} (Turn ${state.turn})`);
     return true;
   } catch {
     return false;
@@ -1149,7 +1166,14 @@ function renderFeed() {
         retryBtn.textContent = 'Retry';
         retryBtn.addEventListener('click', () => {
           const retryText = msg.failedInput;
-          state.messages = stripErrorMessages(state.messages);
+          const failedIdx = msg.failedUserMsgId
+            ? state.messages.findIndex((m) => m.id === msg.failedUserMsgId)
+            : -1;
+          if (failedIdx >= 0) {
+            rewindToUserTurn(failedIdx);
+          } else {
+            state.messages = stripErrorMessages(state.messages);
+          }
           renderAll(false);
           submitPlayerTurn(retryText);
         });
@@ -1787,18 +1811,25 @@ function buildSerializedHistory(sourceMessages = state.messages, limit = 6) {
     .slice(-limit)
     .map((m) => {
       if (m.role === 'user') {
-        return { role: 'user', content: String(m.text || '').trim() };
+        return { role: 'user', content: String(m.text || '').trim() || '...' };
       }
-      if (Array.isArray(m.blocks) && m.blocks.length) {
-        const lines = m.blocks
-          .map((b) => (b.type === 'speech' ? `${b.name}: ${b.line}` : b.text))
-          .filter(Boolean);
-        return { role: 'assistant', content: lines.join('\n') };
-      }
-      const dlg = Array.isArray(m.dialogue) ? m.dialogue.map((d) => `${d.name}: ${d.line}`) : [];
+      const blocks = Array.isArray(m.blocks) && m.blocks.length
+        ? m.blocks.map((b) =>
+            b.type === 'speech'
+              ? { type: 'speech', name: b.name, line: b.line }
+              : { type: 'action', text: b.text }
+          )
+        : [
+            ...(m.text ? [{ type: 'action', text: m.text }] : []),
+            ...((Array.isArray(m.dialogue) ? m.dialogue : []).map((d) => ({
+              type: 'speech',
+              name: d.name,
+              line: d.line
+            })))
+          ];
       return {
         role: 'assistant',
-        content: [m.text, ...dlg].filter(Boolean).join('\n')
+        content: JSON.stringify({ blocks })
       };
     });
 }
@@ -1864,8 +1895,8 @@ function renderDevInspector() {
   `;
 
   $('devPullSyncBtn').addEventListener('click', async () => {
-    const ok = await syncFromCloudLive(true);
-    if (!ok) showToast('Already up to date with cloud');
+    const ok = await syncFromCloudLive(true, true);
+    if (!ok) showToast('No cloud save found');
     renderDevInspector();
   });
   $('devPushSyncBtn').addEventListener('click', async () => {
@@ -2710,6 +2741,12 @@ window.addEventListener('pageshow', (e) => {
 
 window.addEventListener('pagehide', () => {
   if (appUnlocked) markViewedNow();
+});
+
+window.addEventListener('focus', () => {
+  if (appUnlocked && !busy && Date.now() - lastCloudSyncAt > 4000) {
+    syncFromCloudLive(false);
+  }
 });
 
 setInterval(() => {

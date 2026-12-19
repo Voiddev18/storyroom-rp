@@ -50,6 +50,44 @@ function sanitizeSaveId(raw) {
     .slice(0, 64);
 }
 
+function normalizeChatMessages(messages) {
+  const sysParts = [];
+  const rawTurns = [];
+  for (const m of messages || []) {
+    if (!m || !m.role) continue;
+    const text = String(m.content || '').trim();
+    if (!text) continue;
+    if (m.role === 'system') {
+      sysParts.push(text);
+    } else if (m.role === 'user' || m.role === 'assistant') {
+      rawTurns.push({ role: m.role, content: text });
+    }
+  }
+
+  // Merge consecutive same-role messages so strict OpenAI/DeepSeek/GLM templates never fail
+  const turns = [];
+  for (const t of rawTurns) {
+    const prev = turns[turns.length - 1];
+    if (prev && prev.role === t.role) {
+      prev.content = `${prev.content}\n\n${t.content}`;
+    } else {
+      turns.push({ ...t });
+    }
+  }
+
+  // Ensure the first non-system turn is always 'user'
+  if (turns.length && turns[0].role === 'assistant') {
+    turns.unshift({ role: 'user', content: '[Opening scene]' });
+  }
+
+  const out = [];
+  if (sysParts.length) {
+    out.push({ role: 'system', content: sysParts.join('\n\n') });
+  }
+  out.push(...turns);
+  return out;
+}
+
 async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperature, maxTokens = 2200, messages }) {
   const isAbacus = provider === 'abacus';
   const endpoint = isAbacus
@@ -62,12 +100,18 @@ async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperat
     throw err;
   }
 
+  const chosenModel = model || (isAbacus ? 'claude-sonnet-5-5' : 'openai/gpt-oss-120b');
+  const effectiveMaxTokens = isAbacus && !/^claude/i.test(chosenModel)
+    ? Math.max(maxTokens, 2600)
+    : maxTokens;
+  const normalizedMessages = normalizeChatMessages(messages);
+
   const runFetch = async (useJsonFormat) => {
     const body = {
-      model: model || (isAbacus ? 'claude-sonnet-5-5' : 'openai/gpt-oss-120b'),
+      model: chosenModel,
       temperature: typeof temperature === 'number' ? temperature : 0.85,
-      max_tokens: maxTokens,
-      messages
+      max_tokens: effectiveMaxTokens,
+      messages: normalizedMessages
     };
     if (useJsonFormat) body.response_format = { type: 'json_object' };
 
@@ -84,19 +128,19 @@ async function callLlmProvider(env, { provider = 'groq', apiKey, model, temperat
   };
 
   let { res, data, modelName } = await runFetch(true);
-  if (!res.ok && res.status === 400) {
+  if (!res.ok && (res.status === 400 || res.status === 422)) {
     // Fallback if a specific model does not accept response_format: json_object
     ({ res, data, modelName } = await runFetch(false));
   }
 
   if (!res.ok) {
-    const err = new Error(data?.error?.message || `${isAbacus ? 'Abacus AI' : 'Groq'} returned HTTP ${res.status}`);
+    const err = new Error(data?.error?.message || `${isAbacus ? 'Abacus AI' : 'Groq'} (${modelName}) returned HTTP ${res.status}`);
     err.statusCode = res.status;
     throw err;
   }
 
   const content = data?.choices?.[0]?.message?.content;
-  if (!content) throw new Error('Empty response from model');
+  if (!content) throw new Error(`Empty response from ${modelName}`);
   return {
     parsed: extractJsonObject(content),
     usage: data.usage || null,
@@ -287,6 +331,7 @@ async function handleSavesKv(request, env, pathname) {
     const saveId = sanitizeSaveId(id || state.storyId || `${saveName}_${Date.now().toString(36)}`);
     const saveStatus = status === 'archived' ? 'archived' : 'active';
     const updatedAt = Date.now();
+    state.updatedAt = updatedAt;
     const doc = { id: saveId, name: saveName, status: saveStatus, updatedAt, state };
     const serialized = JSON.stringify(doc);
     const byteSize = new TextEncoder().encode(serialized).length;

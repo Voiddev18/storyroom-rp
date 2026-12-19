@@ -26,8 +26,15 @@ export function filterAbacusModels(rawIds) {
 }
 
 export function extractJsonObject(text) {
-  let trimmed = String(text || '').trim();
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  let trimmed = String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+  const closeThink = trimmed.lastIndexOf('</think>');
+  if (closeThink !== -1) {
+    trimmed = trimmed.slice(closeThink + 8).trim();
+  }
+
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch) trimmed = fenceMatch[1].trim();
 
   const tryParse = (str) => {
@@ -44,6 +51,40 @@ export function extractJsonObject(text) {
   try {
     return tryParse(trimmed);
   } catch {
+    // Scan for balanced JSON objects (preferring the last valid object if preamble text had braces)
+    const candidates = [];
+    for (let i = 0; i < trimmed.length; i += 1) {
+      if (trimmed[i] !== '{') continue;
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      for (let j = i; j < trimmed.length; j += 1) {
+        const ch = trimmed[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth += 1;
+        else if (ch === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            candidates.push(trimmed.slice(i, j + 1));
+            i = j;
+            break;
+          }
+        }
+      }
+    }
+    for (let k = candidates.length - 1; k >= 0; k -= 1) {
+      try {
+        return tryParse(candidates[k]);
+      } catch {
+        // try earlier candidate
+      }
+    }
     const start = trimmed.indexOf('{');
     const end = trimmed.lastIndexOf('}');
     if (start !== -1 && end > start) {
