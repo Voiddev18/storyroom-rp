@@ -33,7 +33,6 @@ import {
 } from './state.js';
 
 const SETTINGS_KEY = 'storyroom_llm_settings_v2';
-let expandedInventoryKey = '';
 
 function loadSettings() {
   try {
@@ -676,15 +675,12 @@ function renderLeftPanel() {
         if (!item) continue;
         const itemKey = item.name.toLowerCase();
         const isNew = addedInv.has(itemKey);
-        const isExpanded = expandedInventoryKey === itemKey;
 
         const card = document.createElement('div');
-        card.className = `inventory-item-card${isNew ? ' is-new' : ''}${isExpanded ? ' expanded' : ''}`;
+        card.className = `inventory-item-card${isNew ? ' is-new' : ''}`;
 
-        const rowBtn = document.createElement('button');
-        rowBtn.type = 'button';
-        rowBtn.className = 'inventory-row-btn';
-        rowBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+        const header = document.createElement('div');
+        header.className = 'inventory-row-header';
 
         const left = document.createElement('span');
         left.className = 'inventory-row-left';
@@ -715,42 +711,19 @@ function renderLeftPanel() {
         label.textContent = item.name;
         left.appendChild(label);
 
-        const right = document.createElement('span');
-        right.className = 'inventory-row-right';
+        header.appendChild(left);
         if (isNew) {
           const badge = document.createElement('span');
           badge.className = 'inventory-new-badge';
           badge.textContent = 'New';
-          right.appendChild(badge);
+          header.appendChild(badge);
         }
-        const chev = document.createElement('span');
-        chev.className = 'inventory-chevron';
-        chev.textContent = '▸';
-        right.appendChild(chev);
 
         const descEl = document.createElement('div');
-        descEl.className = `inventory-desc${isExpanded ? '' : ' hidden'}`;
+        descEl.className = 'inventory-desc';
         descEl.textContent = item.desc;
 
-        rowBtn.addEventListener('click', () => {
-          const opening = expandedInventoryKey !== itemKey;
-          expandedInventoryKey = opening ? itemKey : '';
-          invList.querySelectorAll('.inventory-item-card').forEach((otherCard) => {
-            otherCard.classList.remove('expanded');
-            const otherBtn = otherCard.querySelector('.inventory-row-btn');
-            if (otherBtn) otherBtn.setAttribute('aria-expanded', 'false');
-            const otherDesc = otherCard.querySelector('.inventory-desc');
-            if (otherDesc) otherDesc.classList.add('hidden');
-          });
-          if (opening) {
-            card.classList.add('expanded');
-            rowBtn.setAttribute('aria-expanded', 'true');
-            descEl.classList.remove('hidden');
-          }
-        });
-
-        rowBtn.append(left, right);
-        card.append(rowBtn, descEl);
+        card.append(header, descEl);
         invList.appendChild(card);
       }
     }
