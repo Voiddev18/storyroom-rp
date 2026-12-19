@@ -630,11 +630,25 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
     if (state.recentFacts.length > 10) state.recentFacts.shift();
   }
 
-  if (turnPayload.options && (turnPayload.options.A || turnPayload.options.B)) {
-    state.options = {
-      A: String(turnPayload.options.A || state.options.A),
-      B: String(turnPayload.options.B || state.options.B)
-    };
+  const rawOpts = turnPayload.options || changes.options;
+  if (Array.isArray(rawOpts) && rawOpts.length >= 2) {
+    const optA = String(rawOpts[0] || '').trim();
+    const optB = String(rawOpts[1] || '').trim();
+    if (optA || optB) {
+      state.options = {
+        A: optA || state.options.A,
+        B: optB || state.options.B
+      };
+    }
+  } else if (rawOpts && typeof rawOpts === 'object') {
+    const optA = String(rawOpts.A || rawOpts.a || '').trim();
+    const optB = String(rawOpts.B || rawOpts.b || '').trim();
+    if (optA || optB) {
+      state.options = {
+        A: optA || state.options.A,
+        B: optB || state.options.B
+      };
+    }
   }
 
   return { logs, deltaEvents };

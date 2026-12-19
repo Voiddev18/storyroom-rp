@@ -1505,7 +1505,7 @@ async function submitPlayerTurn(rawInput) {
       deltaEvents,
       imagePrompt: payload.imagePrompt || '',
       imageUrl: '',
-      options: payload.options || state.options,
+      options: { ...(state.options || {}) },
       usage: turnUsage,
       modelUsed,
       timestamp: Date.now()
@@ -1827,9 +1827,16 @@ function buildSerializedHistory(sourceMessages = state.messages, limit = 6) {
               line: d.line
             })))
           ];
+      const turnObj = { blocks };
+      if (m.options?.A || m.options?.B) {
+        turnObj.options = {
+          A: String(m.options.A || ''),
+          B: String(m.options.B || '')
+        };
+      }
       return {
         role: 'assistant',
-        content: JSON.stringify({ blocks })
+        content: JSON.stringify(turnObj)
       };
     });
 }

@@ -78,13 +78,19 @@ export function extractJsonObject(text) {
         }
       }
     }
+    let bestParsed = null;
     for (let k = candidates.length - 1; k >= 0; k -= 1) {
       try {
-        return tryParse(candidates[k]);
+        const obj = tryParse(candidates[k]);
+        if (obj && typeof obj === 'object' && (Array.isArray(obj.blocks) || obj.options || obj.ideas || obj.title)) {
+          return obj;
+        }
+        if (!bestParsed) bestParsed = obj;
       } catch {
         // try earlier candidate
       }
     }
+    if (bestParsed) return bestParsed;
     const start = trimmed.indexOf('{');
     const end = trimmed.lastIndexOf('}');
     if (start !== -1 && end > start) {
@@ -172,8 +178,8 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    { "type": "speech", "castId": "id or null", "name": "Speaker", "line": "\\"Spoken dialogue.\\"" }',
     '  ],',
     '  "options": {',
-    '    "A": "Specific action or response reacting to THIS moment (not limited to voice; e.g. action/outfit/choice if alone)",',
-    '    "B": "Contrasting specific action or response for THIS moment"',
+    '    "A": "REQUIRED fresh choice reacting to THIS new moment (never repeat previous A/B; action/voice/outfit)",',
+    '    "B": "REQUIRED contrasting fresh choice for THIS new moment (never repeat previous A/B)"',
     '  },',
     '  "stateChanges": {',
     '    "location": "string or null",',
