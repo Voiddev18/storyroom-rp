@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'web133-shell-v1';
+const SHELL_CACHE = 'chess-shell-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

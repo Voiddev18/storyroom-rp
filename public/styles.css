@@ -2207,6 +2207,13 @@ input:focus, textarea:focus, select:focus {
   place-items: center;
 }
 
+.lock-mark-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: block;
+}
+
 .lock-title {
   margin: 0;
   font-size: 17px;

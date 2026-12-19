@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "web133",
-  "short_name": "web133",
+  "name": "Chess",
+  "short_name": "Chess",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f1116",
-  "theme_color": "#161922",
+  "background_color": "#312e2b",
+  "theme_color": "#312e2b",
   "icons": [
     {
       "src": "/icons/icon-192.png",
