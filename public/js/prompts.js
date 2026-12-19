@@ -112,7 +112,7 @@ function extractStoryMasterNotes(rpState) {
   return raw.slice(0, 750);
 }
 
-export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standard') {
+export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standard', paceMode = 'fast') {
   const pro = rpState.protagonist || {};
   const st = pro.stats || {};
   const scene = rpState.scene || {};
@@ -127,6 +127,13 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
       : lengthMode === 'cinematic'
         ? 'LENGTH: Rich grounded detail (~150-240 words total) without filler recap.'
         : 'LENGTH: Concise, zero fluff (~85-160 words total). Action blocks ONLY when physical movement/context is needed.';
+
+  const paceGuide =
+    paceMode === 'slow'
+      ? 'PACING (SLOW BURN): Play moment-by-moment with lingering tension and grounded micro-beats without rushing scene transitions.'
+      : paceMode === 'turbo'
+        ? 'PACING (TURBO JUMP-CUT): Accelerate aggressively! Skip ALL transit/small-talk filler and jump-cut straight to the next high-stakes confrontation, reveal, payoff, or time-skip ("Later that night...", "Two days later...") whenever a scene makes its point. Resolve threads fast and end on a sharp hook.'
+        : 'PACING (FAST): High momentum, zero wheel-spinning! Skip boring transit/unpacking filler. Every turn MUST deliver concrete progress: a reveal, a clear shift in relationship/status, a completed beat, or a jump into the next meaningful moment. Never stall two turns on the same micro-beat.';
 
   const storyNotes = extractStoryMasterNotes(rpState);
   const extrasText = Array.isArray(st.extras) && st.extras.length
@@ -150,6 +157,7 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '- Speech is OPTIONAL: if the user is alone or no one talks, use "action" blocks only (0 speech blocks).',
     '- No phone/text plots unless user asked. 70/30 realistic compliance (avoid artificial roadblocks).',
     lengthGuide,
+    paceGuide,
     '',
     'STATE:',
     `Title: ${rpState.title}${storyNotes ? `\nNotes: ${storyNotes}` : ''}`,
@@ -178,8 +186,8 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    { "type": "speech", "castId": "id or null", "name": "Speaker", "line": "\\"Spoken dialogue.\\"" }',
     '  ],',
     '  "options": {',
-    '    "A": "REQUIRED fresh choice reacting to THIS new moment (never repeat previous A/B; action/voice/outfit)",',
-    '    "B": "REQUIRED contrasting fresh choice for THIS new moment (never repeat previous A/B)"',
+    '    "A": "DIRECT PUSH: Bold action or line that confronts, reveals, tests a boundary, or forces THIS moment\'s payoff now (never passive nodding/waiting)",',
+    '    "B": "PIVOT / SCENE JUMP: Escalate sideways, flip the dynamic, or time-skip forward to the next turning point (e.g. corner them later, walk out, jump to tonight)"',
     '  },',
     '  "stateChanges": {',
     '    "location": "string or null",',

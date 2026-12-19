@@ -469,7 +469,7 @@ export default {
     if (request.method === 'POST' && pathname === '/api/turn') {
       try {
         const body = await request.json().catch(() => ({}));
-        const { playerInput, gameState, history = [], llm = {}, lengthMode = 'standard' } = body;
+        const { playerInput, gameState, history = [], llm = {}, lengthMode = 'standard', paceMode = 'fast' } = body;
         if (!playerInput || !gameState) {
           return jsonResponse({ error: 'playerInput and gameState are required' }, 400);
         }
@@ -480,7 +480,7 @@ export default {
           temperature: llm.temperature,
           maxTokens: lengthMode === 'cinematic' ? 1650 : lengthMode === 'crisp' ? 800 : 1200,
           messages: [
-            { role: 'system', content: buildTurnSystemPrompt(gameState, playerInput, lengthMode) },
+            { role: 'system', content: buildTurnSystemPrompt(gameState, playerInput, lengthMode, paceMode) },
             ...(Array.isArray(history) ? history.slice(-6) : []),
             { role: 'user', content: String(playerInput).slice(0, 2000) }
           ]

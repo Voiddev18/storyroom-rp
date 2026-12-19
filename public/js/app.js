@@ -102,6 +102,7 @@ function loadSettings() {
     gistId: '',
     passcode: '',
     lengthMode: 'standard',
+    paceMode: 'fast',
     fontSize: 'md',
     readingFont: 'default',
     bionicReading: false,
@@ -1463,6 +1464,7 @@ async function submitPlayerTurn(rawInput) {
         gameState: state,
         history,
         lengthMode: settings.lengthMode || 'standard',
+        paceMode: settings.paceMode || 'fast',
         llm: {
           model: settings.groqModel || settings.model,
           apiKey: settings.apiKey
@@ -1480,6 +1482,7 @@ async function submitPlayerTurn(rawInput) {
           gameState: state,
           history,
           lengthMode: settings.lengthMode || 'standard',
+          paceMode: settings.paceMode || 'fast',
           llm: getActiveLlmConfig()
         })
       });
@@ -1891,7 +1894,7 @@ function renderDevInspector() {
       <div class="dev-kv"><div class="dev-kv-label">Runtime / Cloud KV</div><div class="dev-kv-val">${escapeHtml(runtimeName)} · ${hasCloudSaves ? 'KV On' : 'Local Only'}</div></div>
       <div class="dev-kv"><div class="dev-kv-label">Live Sync</div><div class="dev-kv-val">${escapeHtml(lastAutosaveLabel || 'Idle')} (${escapeHtml(syncLabel)})</div></div>
       <div class="dev-kv"><div class="dev-kv-label">Story Turn / Beats</div><div class="dev-kv-val">Turn ${state.turn || 1} · Day ${state.scene?.day || 1} · ${(state.messages || []).length} msgs</div></div>
-      <div class="dev-kv"><div class="dev-kv-label">Response / Image</div><div class="dev-kv-val">${escapeHtml(settings.lengthMode || 'standard')} · ${escapeHtml((settings.imageQuality || 'hd').toUpperCase())}</div></div>
+      <div class="dev-kv"><div class="dev-kv-label">Response / Pace</div><div class="dev-kv-val">${escapeHtml(settings.lengthMode || 'standard')} · ${escapeHtml(settings.paceMode || 'fast')} · ${escapeHtml((settings.imageQuality || 'hd').toUpperCase())}</div></div>
       <div class="dev-kv"><div class="dev-kv-label">Session Abacus Cr</div><div class="dev-kv-val">${totalCredits > 0 ? totalCredits.toFixed(2) + ' cr' : 'N/A'}</div></div>
       <div class="dev-kv"><div class="dev-kv-label">Last Turn Usage</div><div class="dev-kv-val">${lastUsage ? `${lastUsage.prompt_tokens ?? '?'} in / ${lastUsage.completion_tokens ?? '?'} out${typeof lastUsage.credits_used === 'number' ? ` · ${lastUsage.credits_used.toFixed(2)} cr` : ''}` : 'No API turn yet'}</div></div>
     </div>
@@ -1961,9 +1964,9 @@ function renderDevInspector() {
   `;
 
   const draftInput = $('playerInput')?.value?.trim() || '...';
-  const sysPrompt = buildTurnSystemPrompt(state, draftInput, settings.lengthMode || 'standard');
+  const sysPrompt = buildTurnSystemPrompt(state, draftInput, settings.lengthMode || 'standard', settings.paceMode || 'fast');
   const approxTokens = Math.ceil(sysPrompt.length / 4);
-  $('devPromptStats').textContent = `${sysPrompt.length.toLocaleString()} chars (~${approxTokens.toLocaleString()} tokens) · lengthMode=${settings.lengthMode || 'standard'}`;
+  $('devPromptStats').textContent = `${sysPrompt.length.toLocaleString()} chars (~${approxTokens.toLocaleString()} tokens) · ${settings.lengthMode || 'standard'} · ${settings.paceMode || 'fast'}`;
   $('devSystemPromptPre').textContent = sysPrompt;
   $('devHistoryPre').textContent = JSON.stringify(buildSerializedHistory(), null, 2);
 
@@ -2355,6 +2358,20 @@ function bindEvents() {
       btn.classList.add('active');
       settings.lengthMode = btn.dataset.len;
       saveSettings();
+    });
+  });
+
+  // Story pacing speed toggle
+  document.querySelectorAll('.pace-btn').forEach((btn) => {
+    if (btn.dataset.pace === (settings.paceMode || 'fast')) btn.classList.add('active');
+    else btn.classList.remove('active');
+
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.pace-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      settings.paceMode = btn.dataset.pace || 'fast';
+      saveSettings();
+      showToast(`Pacing: ${btn.textContent}`);
     });
   });
 

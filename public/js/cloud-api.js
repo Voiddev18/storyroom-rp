@@ -40,8 +40,8 @@ export async function callGroqDirect({ apiKey, model, temperature = 0.85, maxTok
   };
 }
 
-export async function runDirectTurn({ playerInput, gameState, history, lengthMode, llm }) {
-  const systemPrompt = buildTurnSystemPrompt(gameState, playerInput, lengthMode);
+export async function runDirectTurn({ playerInput, gameState, history, lengthMode, paceMode = 'fast', llm }) {
+  const systemPrompt = buildTurnSystemPrompt(gameState, playerInput, lengthMode, paceMode);
   const messages = [
     { role: 'system', content: systemPrompt },
     ...(Array.isArray(history) ? history.slice(-6) : []),

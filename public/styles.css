@@ -1348,17 +1348,28 @@ html, body {
   font-weight: 600;
 }
 
-.hint-text {
+.pace-toggle {
   margin-left: auto;
-  font-size: 11.5px;
-  color: var(--muted);
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
 }
 
-.hint-text code {
-  background: var(--card);
-  padding: 1px 5px;
-  border-radius: 4px;
-  color: #cbd5e1;
+.pace-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.pace-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
 }
 
 .composer-input-row {
@@ -1934,7 +1945,7 @@ input:focus, textarea:focus, select:focus {
 
   .composer-tools {
     justify-content: space-between;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 5px;
     margin-bottom: 6px;
   }
@@ -1945,18 +1956,19 @@ input:focus, textarea:focus, select:focus {
   }
 
   .composer-tools .mini-btn {
-    padding: 5px 8px;
-    font-size: 11.5px;
-    min-height: 28px;
-  }
-
-  .len-btn {
-    padding: 5px 7px;
+    padding: 4px 7px;
     font-size: 11px;
+    min-height: 26px;
   }
 
-  .hint-text {
-    display: none;
+  .len-btn,
+  .pace-btn {
+    padding: 4px 6px;
+    font-size: 10.8px;
+  }
+
+  .pace-toggle {
+    margin-left: 0;
   }
 
   .composer-input-row {
@@ -2015,9 +2027,10 @@ input:focus, textarea:focus, select:focus {
     font-size: 11px;
   }
 
-  .len-btn {
+  .len-btn,
+  .pace-btn {
     padding: 4px 5px;
-    font-size: 10.5px;
+    font-size: 10.2px;
   }
 
   .send-btn {
