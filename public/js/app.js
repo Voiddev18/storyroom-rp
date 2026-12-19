@@ -33,6 +33,45 @@ import {
 } from './state.js';
 
 const SETTINGS_KEY = 'storyroom_llm_settings_v2';
+const LAST_VIEWED_KEY = 'chess_last_viewed_at';
+const HIDDEN_AT_KEY = 'chess_hidden_at';
+const LOCK_IDLE_MS = 2 * 60 * 1000;
+const RESUME_RELOAD_MS = 10 * 1000;
+let swRegistration = null;
+let swReloading = false;
+
+function markViewedNow() {
+  try {
+    localStorage.setItem(LAST_VIEWED_KEY, String(Date.now()));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearSavedPasscodeForRelock() {
+  if (settings.passcode) {
+    settings.passcode = '';
+    saveSettings();
+  }
+  numpadCode = '';
+  renderNumpadDots();
+  if ($('lockErrorText')) $('lockErrorText').textContent = '';
+}
+
+function enforceIdleRelock() {
+  let lastViewed = 0;
+  try {
+    lastViewed = Number(localStorage.getItem(LAST_VIEWED_KEY) || 0);
+  } catch {
+    lastViewed = 0;
+  }
+  if (lastViewed > 0 && Date.now() - lastViewed > LOCK_IDLE_MS) {
+    clearSavedPasscodeForRelock();
+    lockAppScreen();
+    return true;
+  }
+  return false;
+}
 
 function loadSettings() {
   try {
@@ -2146,6 +2185,7 @@ async function submitNumpadUnlock() {
 
 function revealUnlockedApp() {
   appUnlocked = true;
+  markViewedNow();
   $('bootScreen').classList.add('hidden');
   $('passcodeModal').classList.add('hidden');
   $('appShell').classList.remove('hidden');
@@ -2624,17 +2664,83 @@ async function initHealth() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && appUnlocked && !busy) {
-    syncFromCloudLive(true);
+  if (document.visibilityState === 'hidden') {
+    try {
+      localStorage.setItem(HIDDEN_AT_KEY, String(Date.now()));
+    } catch {
+      // ignore
+    }
+    if (appUnlocked) markViewedNow();
+    return;
+  }
+
+  if (document.visibilityState === 'visible') {
+    const relocked = enforceIdleRelock();
+    let hiddenAt = 0;
+    try {
+      hiddenAt = Number(localStorage.getItem(HIDDEN_AT_KEY) || 0);
+      localStorage.removeItem(HIDDEN_AT_KEY);
+    } catch {
+      hiddenAt = 0;
+    }
+    const hiddenMs = hiddenAt > 0 ? Date.now() - hiddenAt : 0;
+
+    if (swRegistration) {
+      swRegistration.update().catch(() => {});
+    }
+
+    const hasDraft = Boolean($('playerInput')?.value?.trim());
+    if (navigator.onLine !== false && !busy && !hasDraft && hiddenMs >= RESUME_RELOAD_MS) {
+      window.location.reload();
+      return;
+    }
+
+    if (appUnlocked && !busy && !relocked) {
+      markViewedNow();
+      syncFromCloudLive(true);
+    }
   }
 });
+
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) {
+    window.location.reload();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  if (appUnlocked) markViewedNow();
+});
+
+setInterval(() => {
+  if (document.visibilityState === 'visible' && appUnlocked) {
+    markViewedNow();
+  }
+}, 15000);
 
 importHashCredentials();
 applyFontSize(settings.fontSize || 'md');
 applyReadingPrefs();
 bindEvents();
 renderAll(false);
+enforceIdleRelock();
 initHealth();
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) {
+      hadController = true;
+      return;
+    }
+    if (swReloading || busy || $('playerInput')?.value?.trim()) return;
+    swReloading = true;
+    window.location.reload();
+  });
+  navigator.serviceWorker
+    .register('/sw.js', { updateViaCache: 'none' })
+    .then((reg) => {
+      swRegistration = reg;
+      reg.update().catch(() => {});
+    })
+    .catch(() => {});
 }

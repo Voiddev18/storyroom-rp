@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'chess-shell-v2';
+const SHELL_CACHE = 'chess-shell-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -28,7 +28,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(req)
+    fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
