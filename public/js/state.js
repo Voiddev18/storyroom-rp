@@ -35,6 +35,56 @@ export function getCastColor(state, castId, name) {
   return CAST_PALETTE[hash % CAST_PALETTE.length];
 }
 
+export function twemojiSvgUrl(emoji) {
+  const cps = [];
+  for (const ch of String(emoji || '📦')) {
+    const cp = ch.codePointAt(0);
+    if (cp && cp !== 0xfe0f) cps.push(cp.toString(16));
+  }
+  return `https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/${cps.join('-') || '1f4e6'}.svg`;
+}
+
+const ITEM_ICON_RULES = [
+  [/cardigan|sweater|jacket|coat|hoodie|shirt|blazer|top/i, '🧥', 'Everyday clothing worn or carried in this scene.'],
+  [/dress|skirt|outfit|gown/i, '👗', 'Outfit kept ready for the occasion.'],
+  [/sneaker|shoe|boot|heel/i, '👟', 'Footwear currently worn or packed.'],
+  [/bookbag|backpack|duffle|bag|tote|purse|satchel/i, '🎒', 'Carryall bag holding your everyday essentials.'],
+  [/novel|book|journal|diary|textbook/i, '📖', 'Book or reading material with you.'],
+  [/pad|notebook|notes|syllabus|paper|file|document|dossier|will|record|folder/i, '📄', 'Written notes or documents tied to the story.'],
+  [/letter|envelope|card|invite|mail/i, '✉️', 'Sealed or folded correspondence in your possession.'],
+  [/key/i, '🔑', 'Key granting access to a door, locker, or office.'],
+  [/phone|cell/i, '📱', 'Your personal phone.'],
+  [/coffee|tea|latte|cup|mug|drink|juice|smoothie|bottle/i, '☕', 'Drink or cup currently with you.'],
+  [/wallet|cash|money|bill|check|credit/i, '💵', 'Money, wallet, or payment card on you.'],
+  [/ring|necklace|bracelet|watch|locket|earring/i, '💍', 'Personal jewelry or keepsake item.'],
+  [/glasses|sunglasses/i, '👓', 'Eyewear tucked in your bag or worn.'],
+  [/pen|pencil|marker/i, '✏️', 'Writing utensil ready for quick notes.'],
+  [/apron/i, '🥼', 'Work apron worn during shifts.'],
+  [/camera|photo|picture/i, '📷', 'Camera or printed keepsake photograph.'],
+  [/umbrella/i, '☂️', 'Compact umbrella ready for rain.']
+];
+
+export function normalizeInventoryItem(rawItem) {
+  if (rawItem && typeof rawItem === 'object') {
+    const name = String(rawItem.name || rawItem.item || '').trim().slice(0, 60);
+    if (!name) return null;
+    const rule = ITEM_ICON_RULES.find(([re]) => re.test(name));
+    return {
+      name,
+      icon: String(rawItem.icon || '').trim() || (rule ? rule[1] : '🏷️'),
+      desc: String(rawItem.desc || '').trim().slice(0, 180) || (rule ? rule[2] : 'Item acquired during the story.')
+    };
+  }
+  const name = String(rawItem || '').trim().slice(0, 60);
+  if (!name) return null;
+  const rule = ITEM_ICON_RULES.find(([re]) => re.test(name));
+  return {
+    name,
+    icon: rule ? rule[1] : '🏷️',
+    desc: rule ? rule[2] : 'Item acquired during the story.'
+  };
+}
+
 export function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
@@ -119,8 +169,17 @@ export function ensureProtagonistStats(state) {
   }
   if (!Array.isArray(state.protagonist.inventory)) {
     state.protagonist.inventory = state.scenarioId === 'bailey_inheritance'
-      ? ['Worn gray cardigan', 'Canvas bookbag', 'Underlined AP Lit novel']
-      : ['Keys', 'Wallet'];
+      ? [
+          { name: 'Worn gray cardigan', icon: '🧥', desc: 'Hand-me-down knit cardigan, washed soft at the cuffs.' },
+          { name: 'Canvas bookbag', icon: '🎒', desc: 'Thrifted shoulder bag carrying your class folders and pens.' },
+          { name: 'Underlined AP Lit novel', icon: '📖', desc: 'Dog-eared paperback marked with sharp pencil notes in the margins.' }
+        ]
+      : [
+          { name: 'Keys', icon: '🔑', desc: 'Your everyday keyring.' },
+          { name: 'Wallet', icon: '💵', desc: 'Slim wallet with ID and a few bills.' }
+        ];
+  } else {
+    state.protagonist.inventory = state.protagonist.inventory.map(normalizeInventoryItem).filter(Boolean);
   }
   if (Array.isArray(state.cast)) {
     for (const c of state.cast) {
@@ -193,7 +252,7 @@ export function buildStateFromTemplate(template) {
         status: proStats.status || 'Ordinary',
         extras: Array.isArray(proStats.extras) ? proStats.extras.map((e) => ({ ...e })) : []
       },
-      inventory: Array.isArray(pro.inventory) ? pro.inventory.map((i) => String(i)) : []
+      inventory: Array.isArray(pro.inventory) ? pro.inventory.map(normalizeInventoryItem).filter(Boolean) : []
     },
     scene: {
       location: sc.location || 'Neighborhood Cafe',
@@ -534,29 +593,31 @@ export function applyStateChanges(state, changes = {}, turnPayload = {}) {
       }
     }
     if (!Array.isArray(state.protagonist.inventory)) state.protagonist.inventory = [];
+    state.protagonist.inventory = state.protagonist.inventory.map(normalizeInventoryItem).filter(Boolean);
     const inv = state.protagonist.inventory;
     const invAdded = [];
     const invRemoved = [];
     const toAdd = Array.isArray(p.inventoryAdd) ? p.inventoryAdd : p.inventoryAdd ? [p.inventoryAdd] : [];
     for (const rawItem of toAdd) {
-      const item = String(rawItem || '').trim().slice(0, 60);
+      const item = normalizeInventoryItem(rawItem);
       if (!item) continue;
-      if (!inv.some((x) => x.toLowerCase() === item.toLowerCase())) {
+      if (!inv.some((x) => x.name.toLowerCase() === item.name.toLowerCase())) {
         inv.push(item);
         if (inv.length > 24) inv.shift();
-        invAdded.push(item);
-        deltaEvents.push({ type: 'player', stat: `+ ${item}`, positive: true });
+        invAdded.push(item.name);
+        deltaEvents.push({ type: 'player', stat: `+ ${item.name}`, positive: true });
       }
     }
     const toRemove = Array.isArray(p.inventoryRemove) ? p.inventoryRemove : p.inventoryRemove ? [p.inventoryRemove] : [];
     for (const rawItem of toRemove) {
-      const item = String(rawItem || '').trim().toLowerCase();
+      const needle = (typeof rawItem === 'object' ? rawItem?.name : rawItem) || '';
+      const item = String(needle).trim().toLowerCase();
       if (!item) continue;
-      const idx = inv.findIndex((x) => x.toLowerCase() === item);
+      const idx = inv.findIndex((x) => x.name.toLowerCase() === item);
       if (idx >= 0) {
         const [removed] = inv.splice(idx, 1);
-        invRemoved.push(removed);
-        deltaEvents.push({ type: 'player', stat: `- ${removed}`, negative: true });
+        invRemoved.push(removed.name);
+        deltaEvents.push({ type: 'player', stat: `- ${removed.name}`, negative: true });
       }
     }
     pDelta.inventoryAdded = invAdded;

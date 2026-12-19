@@ -15,6 +15,8 @@
   --story-font-size: 14.5px;
   --dialogue-font-size: 14.5px;
   --choice-font-size: 12.5px;
+  --story-font-family: var(--font-sans);
+  --story-line-height: 1.65;
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Consolas", "Cascadia Mono", monospace;
 }
@@ -432,7 +434,7 @@ html, body {
 }
 
 .menu-dropdown {
-  width: 245px;
+  width: 262px;
 }
 
 .menu-sep {
@@ -475,6 +477,59 @@ html, body {
 }
 
 .font-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.menu-toggle-pill {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.menu-toggle-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.menu-font-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 8px 7px;
+}
+
+.reading-font-pills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.reading-font-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10.8px;
+  font-weight: 600;
+  padding: 5px 2px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.reading-font-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -561,25 +616,103 @@ html, body {
 .inventory-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
-.inventory-item {
+.inventory-item-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.inventory-item-card.is-new {
+  border-color: rgba(74, 222, 128, 0.5);
+  background: rgba(74, 222, 128, 0.06);
+}
+
+.inventory-item-card.expanded {
+  border-color: rgba(224, 159, 90, 0.5);
+}
+
+.inventory-row-btn {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 9px;
+  background: transparent;
+  border: none;
+  padding: 8px 10px;
+  font-family: inherit;
   font-size: 12.5px;
   color: var(--text);
+  text-align: left;
+  cursor: pointer;
 }
 
-.inventory-item.is-new {
-  border-color: rgba(74, 222, 128, 0.5);
-  background: rgba(74, 222, 128, 0.07);
+.inventory-row-btn:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.inventory-row-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.inv-twemoji {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.inv-emoji-fallback {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.inventory-item-name {
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inventory-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inventory-chevron {
+  font-size: 10px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.inventory-item-card.expanded .inventory-chevron {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.inventory-desc {
+  padding: 0 10px 9px 39px;
+  font-size: 11.8px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 
 .inventory-new-badge {
@@ -1045,8 +1178,9 @@ html, body {
 
 .msg-prose p {
   margin: 0 0 10px 0;
+  font-family: var(--story-font-family);
   font-size: var(--story-font-size);
-  line-height: 1.65;
+  line-height: var(--story-line-height);
   color: #eef1f6;
 }
 
@@ -1070,9 +1204,20 @@ html, body {
 }
 
 .dialogue-line {
+  font-family: var(--story-font-family);
   font-size: var(--dialogue-font-size);
-  line-height: 1.55;
+  line-height: var(--story-line-height);
   color: #f6f8fb;
+}
+
+.bionic-head {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.bionic-tail {
+  font-weight: 400;
+  color: rgba(238, 241, 246, 0.84);
 }
 
 /* INLINE GENERATED IMAGE */

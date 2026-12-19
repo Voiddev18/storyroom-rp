@@ -85,7 +85,9 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
   const extrasText = Array.isArray(st.extras) && st.extras.length
     ? ' | ' + st.extras.map((e) => `${e.name}:${e.value}`).join(', ')
     : '';
-  const inv = Array.isArray(pro.inventory) ? pro.inventory : [];
+  const inv = Array.isArray(pro.inventory)
+    ? pro.inventory.map((i) => (typeof i === 'string' ? i : i?.name)).filter(Boolean)
+    : [];
   const statsLine = `Stats: HP ${st.health ?? 85} Mood ${st.mood ?? 68} Energy ${st.energy ?? 80} Social ${st.social ?? 30} $${st.money ?? 50} (${st.status || 'Ordinary'})${extrasText}`;
 
   return [
@@ -139,7 +141,7 @@ export function buildTurnSystemPrompt(rpState, playerInput, lengthMode = 'standa
     '    "atmosphere": "1-3 words or null",',
     '    "threadUpdate": { "id": "string or null", "title": "string or null", "status": "active|resolved" },',
     '    "newFact": "1 short fact or null",',
-    '    "player": { "healthDelta": 0, "moodDelta": 0, "energyDelta": 0, "socialDelta": 0, "moneyDelta": 0, "status": "only if changed", "extra": { "name": "optional stat", "value": "val" }, "inventoryAdd": ["only if gained"], "inventoryRemove": ["only if lost/used"] },',
+    '    "player": { "healthDelta": 0, "moodDelta": 0, "energyDelta": 0, "socialDelta": 0, "moneyDelta": 0, "status": "only if changed", "extra": { "name": "optional stat", "value": "val" }, "inventoryAdd": ["item or {name,desc}"], "inventoryRemove": ["only if lost/used"] },',
     '    "castUpdates": [{ "id": "id or new_slug", "name": "if new", "role": "if new", "status": "if new/changed", "present": true, "warmthDelta": 0, "tensionDelta": 0, "impression": "3-6 words or null", "memory": "1 short memory or null" }]',
     '  }',
     '}',

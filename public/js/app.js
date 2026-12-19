@@ -23,14 +23,17 @@ import {
   getCastColor,
   loadSavedState,
   MAX_IMAGES_PER_STORY,
+  normalizeInventoryItem,
   normalizeTurnBlocks,
   runOfflineRpTurn,
   saveStoryState,
   snapshotForUndo,
-  stripErrorMessages
+  stripErrorMessages,
+  twemojiSvgUrl
 } from './state.js';
 
 const SETTINGS_KEY = 'storyroom_llm_settings_v2';
+let expandedInventoryKey = '';
 
 function loadSettings() {
   try {
@@ -62,15 +65,24 @@ function loadSettings() {
     passcode: '',
     lengthMode: 'standard',
     fontSize: 'md',
+    readingFont: 'default',
+    bionicReading: false,
     activeLeftTab: 'cast'
   };
 }
 
 const FONT_SIZE_PRESETS = {
-  sm: { story: '13px', dialogue: '13px', choice: '12px' },
+  sm: { story: '12.5px', dialogue: '12.5px', choice: '12.5px' },
   md: { story: '14.5px', dialogue: '14.5px', choice: '12.5px' },
-  lg: { story: '16.5px', dialogue: '16.5px', choice: '13.5px' },
-  xl: { story: '18.5px', dialogue: '18.5px', choice: '14.5px' }
+  lg: { story: '17px', dialogue: '17px', choice: '12.5px' },
+  xl: { story: '20px', dialogue: '20px', choice: '12.5px' }
+};
+
+const READING_FONT_PRESETS = {
+  default: { label: 'Default', family: 'var(--font-sans)' },
+  lexend: { label: 'Lexend', family: '"Lexend", "Inter", system-ui, sans-serif' },
+  atkinson: { label: 'Atkinson', family: '"Atkinson Hyperlegible", "Inter", system-ui, sans-serif' },
+  serif: { label: 'Book', family: 'Georgia, "Palatino Linotype", "Book Antiqua", serif' }
 };
 
 function applyFontSize(sizeKey) {
@@ -83,6 +95,71 @@ function applyFontSize(sizeKey) {
   document.querySelectorAll('.font-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.fontSize === key);
   });
+}
+
+function applyReadingPrefs() {
+  const fontKey = READING_FONT_PRESETS[settings.readingFont] ? settings.readingFont : 'default';
+  const fontPreset = READING_FONT_PRESETS[fontKey];
+  const bionicOn = Boolean(settings.bionicReading);
+  const root = document.documentElement;
+  root.style.setProperty('--story-font-family', fontPreset.family);
+  root.style.setProperty('--story-line-height', bionicOn ? '1.74' : '1.65');
+  document.body.classList.toggle('bionic-on', bionicOn);
+
+  const bionicBtn = $('bionicToggleBtn');
+  if (bionicBtn) {
+    bionicBtn.textContent = bionicOn ? 'On' : 'Off';
+    bionicBtn.classList.toggle('active', bionicOn);
+    bionicBtn.setAttribute('aria-pressed', bionicOn ? 'true' : 'false');
+  }
+  document.querySelectorAll('.reading-font-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.readingFont === fontKey);
+  });
+}
+
+function bionicFixationLen(len) {
+  if (len <= 1) return 1;
+  if (len <= 3) return Math.ceil(len / 2);
+  return Math.min(len - 1, Math.ceil(len * 0.45));
+}
+
+function renderFormattedReadingText(el, text) {
+  const raw = String(text || '');
+  if (!settings.bionicReading) {
+    el.textContent = raw;
+    return;
+  }
+  el.textContent = '';
+  const frag = document.createDocumentFragment();
+  const tokens = raw.split(/(\s+)/);
+  for (const tok of tokens) {
+    if (!tok) continue;
+    if (/^\s+$/.test(tok)) {
+      frag.appendChild(document.createTextNode(tok));
+      continue;
+    }
+    const match = tok.match(/^([^A-Za-z0-9]*)([A-Za-z0-9'’-]+)([^A-Za-z0-9]*)$/);
+    if (!match) {
+      frag.appendChild(document.createTextNode(tok));
+      continue;
+    }
+    const [, lead, word, trail] = match;
+    if (lead) frag.appendChild(document.createTextNode(lead));
+    const cut = bionicFixationLen(word.length);
+    const head = document.createElement('span');
+    head.className = 'bionic-head';
+    head.textContent = word.slice(0, cut);
+    frag.appendChild(head);
+    const rest = word.slice(cut);
+    if (rest) {
+      const tail = document.createElement('span');
+      tail.className = 'bionic-tail';
+      tail.textContent = rest;
+      frag.appendChild(tail);
+    }
+    if (trail) frag.appendChild(document.createTextNode(trail));
+  }
+  el.appendChild(frag);
 }
 
 let settings = loadSettings();
@@ -585,7 +662,7 @@ function renderLeftPanel() {
     (pro.lastStatDelta?.turn === state.turn && Array.isArray(pro.lastStatDelta?.inventoryAdded)
       ? pro.lastStatDelta.inventoryAdded
       : []
-    ).map((x) => x.toLowerCase())
+    ).map((x) => String(x || '').toLowerCase())
   );
   if ($('invCountTag')) $('invCountTag').textContent = String(inv.length);
   const invList = $('inventoryList');
@@ -594,20 +671,87 @@ function renderLeftPanel() {
     if (!inv.length) {
       invList.innerHTML = '<div class="muted-small">Nothing carried right now.</div>';
     } else {
-      for (const item of inv) {
-        const isNew = addedInv.has(String(item).toLowerCase());
-        const row = document.createElement('div');
-        row.className = `inventory-item${isNew ? ' is-new' : ''}`;
+      for (const rawItem of inv) {
+        const item = normalizeInventoryItem(rawItem);
+        if (!item) continue;
+        const itemKey = item.name.toLowerCase();
+        const isNew = addedInv.has(itemKey);
+        const isExpanded = expandedInventoryKey === itemKey;
+
+        const card = document.createElement('div');
+        card.className = `inventory-item-card${isNew ? ' is-new' : ''}${isExpanded ? ' expanded' : ''}`;
+
+        const rowBtn = document.createElement('button');
+        rowBtn.type = 'button';
+        rowBtn.className = 'inventory-row-btn';
+        rowBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+
+        const left = document.createElement('span');
+        left.className = 'inventory-row-left';
+
+        const iconUrl = twemojiSvgUrl(item.icon);
+        if (iconUrl) {
+          const img = document.createElement('img');
+          img.className = 'inv-twemoji';
+          img.src = iconUrl;
+          img.alt = '';
+          img.loading = 'lazy';
+          img.addEventListener('error', () => {
+            const fallback = document.createElement('span');
+            fallback.className = 'inv-emoji-fallback';
+            fallback.textContent = item.icon;
+            img.replaceWith(fallback);
+          });
+          left.appendChild(img);
+        } else {
+          const fallback = document.createElement('span');
+          fallback.className = 'inv-emoji-fallback';
+          fallback.textContent = item.icon;
+          left.appendChild(fallback);
+        }
+
         const label = document.createElement('span');
-        label.textContent = item;
-        row.appendChild(label);
+        label.className = 'inventory-item-name';
+        label.textContent = item.name;
+        left.appendChild(label);
+
+        const right = document.createElement('span');
+        right.className = 'inventory-row-right';
         if (isNew) {
           const badge = document.createElement('span');
           badge.className = 'inventory-new-badge';
           badge.textContent = 'New';
-          row.appendChild(badge);
+          right.appendChild(badge);
         }
-        invList.appendChild(row);
+        const chev = document.createElement('span');
+        chev.className = 'inventory-chevron';
+        chev.textContent = '▸';
+        right.appendChild(chev);
+
+        const descEl = document.createElement('div');
+        descEl.className = `inventory-desc${isExpanded ? '' : ' hidden'}`;
+        descEl.textContent = item.desc;
+
+        rowBtn.addEventListener('click', () => {
+          const opening = expandedInventoryKey !== itemKey;
+          expandedInventoryKey = opening ? itemKey : '';
+          invList.querySelectorAll('.inventory-item-card').forEach((otherCard) => {
+            otherCard.classList.remove('expanded');
+            const otherBtn = otherCard.querySelector('.inventory-row-btn');
+            if (otherBtn) otherBtn.setAttribute('aria-expanded', 'false');
+            const otherDesc = otherCard.querySelector('.inventory-desc');
+            if (otherDesc) otherDesc.classList.add('hidden');
+          });
+          if (opening) {
+            card.classList.add('expanded');
+            rowBtn.setAttribute('aria-expanded', 'true');
+            descEl.classList.remove('hidden');
+          }
+        });
+
+        rowBtn.append(left, right);
+        card.append(rowBtn, descEl);
+        invList.appendChild(card);
       }
     }
   }
@@ -648,7 +792,7 @@ function createDialogueBlockEl(d) {
   sp.textContent = d.name || 'Someone';
   const ln = document.createElement('div');
   ln.className = 'dialogue-line';
-  ln.textContent = d.line;
+  renderFormattedReadingText(ln, d.line);
   db.append(sp, ln);
   return db;
 }
@@ -857,7 +1001,7 @@ function renderFeed() {
           const paragraphs = String(blk.text).split(/\n\s*\n/).filter(Boolean);
           for (const p of paragraphs) {
             const pEl = document.createElement('p');
-            pEl.textContent = p.trim();
+            renderFormattedReadingText(pEl, p.trim());
             prose.appendChild(pEl);
           }
           flow.appendChild(prose);
@@ -871,7 +1015,7 @@ function renderFeed() {
         const paragraphs = String(msg.text).split(/\n\s*\n/).filter(Boolean);
         for (const p of paragraphs) {
           const pEl = document.createElement('p');
-          pEl.textContent = p.trim();
+          renderFormattedReadingText(pEl, p.trim());
           prose.appendChild(pEl);
         }
         box.appendChild(prose);
@@ -2127,7 +2271,26 @@ function bindEvents() {
       settings.fontSize = btn.dataset.fontSize || 'md';
       saveSettings();
       applyFontSize(settings.fontSize);
-      showToast(`Text size: ${btn.textContent}`);
+      showToast(`Story text: ${btn.textContent}`);
+    });
+  });
+
+  $('bionicToggleBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    settings.bionicReading = !settings.bionicReading;
+    saveSettings();
+    applyReadingPrefs();
+    renderFeed(false);
+    showToast(`ADHD Bold: ${settings.bionicReading ? 'On' : 'Off'}`);
+  });
+
+  document.querySelectorAll('.reading-font-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settings.readingFont = btn.dataset.readingFont || 'default';
+      saveSettings();
+      applyReadingPrefs();
+      showToast(`Reading font: ${btn.textContent}`);
     });
   });
 
@@ -2495,6 +2658,7 @@ document.addEventListener('visibilitychange', () => {
 
 importHashCredentials();
 applyFontSize(settings.fontSize || 'md');
+applyReadingPrefs();
 bindEvents();
 renderAll(false);
 initHealth();

@@ -26,7 +26,11 @@ export const PRESET_SCENARIOS = [
         status: 'Working-class · Scholarship',
         extras: [{ name: 'GPA', value: '4.0' }]
       },
-      inventory: ['Worn gray cardigan', 'Canvas bookbag', 'Underlined AP Lit novel']
+      inventory: [
+        { name: 'Worn gray cardigan', icon: '🧥', desc: 'Hand-me-down knit cardigan, washed soft at the cuffs.' },
+        { name: 'Canvas bookbag', icon: '🎒', desc: 'Thrifted shoulder bag carrying your class folders and pens.' },
+        { name: 'Underlined AP Lit novel', icon: '📖', desc: 'Dog-eared paperback marked with sharp pencil notes in the margins.' }
+      ]
     },
     scene: {
       location: 'Oakridge Prep — Third-Floor Humanities Hallway',
@@ -121,7 +125,11 @@ START: An ordinary morning outside class before the first bell rings.`,
         status: 'Grad Stipend · Respected',
         extras: [{ name: 'Standing', value: 'Honors TA' }]
       },
-      inventory: ['Yellow legal pad', 'Brass office key', 'Syllabus packet']
+      inventory: [
+        { name: 'Yellow legal pad', icon: '📝', desc: 'Crisp ruled pad with your lecture outline and seminar notes.' },
+        { name: 'Brass office key', icon: '🔑', desc: 'Department key for the graduate TA offices on the second floor.' },
+        { name: 'Syllabus packet', icon: '📄', desc: 'Honors seminar reading list and weekly grading schedule.' }
+      ]
     },
     scene: {
       location: 'Alder Hall — Lecture Room 204',
@@ -216,7 +224,11 @@ BEGINNING: Begin right as Paige walks into Lecture Room 204 for her first sessio
         status: 'Hourly Barista · Independent',
         extras: [{ name: 'Fitness', value: '88%' }]
       },
-      inventory: ['Canvas shop apron', 'Gym duffle bag', 'Apartment keys']
+      inventory: [
+        { name: 'Canvas shop apron', icon: '🥼', desc: 'Dark Press & Pulp work apron dusted lightly with cinnamon.' },
+        { name: 'Gym duffle bag', icon: '🎒', desc: 'Packed behind the cold-press fridge with wraps, water, and clean gear.' },
+        { name: 'Apartment keys', icon: '🗝️', desc: 'Brass keyring for your Hell\'s Kitchen walk-up.' }
+      ]
     },
     scene: {
       location: 'Press & Pulp — Corner Counter on 9th Ave',
