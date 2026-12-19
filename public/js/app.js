@@ -2635,3 +2635,6 @@ applyReadingPrefs();
 bindEvents();
 renderAll(false);
 initHealth();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
